@@ -1,0 +1,58 @@
+IHATECHESS - HOW TO START
+===================================
+
+You don't need to type any commands.
+
+WINDOWS
+  1. Unzip the download (right-click the .zip > "Extract All...").
+  2. Open the extracted folder and double-click "Start Ihatechess".
+     - If Windows shows a blue "Windows protected your PC" box:
+       click "More info", then "Run anyway".
+  3. The first time, a black window appears and sets everything up
+     (a few minutes; it installs Python too if you don't have it).
+  4. When it's done, the app opens and a "Ihatechess"
+     shortcut appears on your Desktop. Use that shortcut from now on.
+
+MAC
+  1. Double-click the .zip to unzip it.
+  2. RIGHT-click "Start Ihatechess.command" and choose "Open",
+     then "Open" again (only needed the very first time).
+  3. If you don't have Python yet, a download page opens: install
+     it like any other app, then repeat step 2.
+  4. The first start sets things up (a few minutes), then the app opens.
+  5. Tip: drag "Start Ihatechess.command" to your Dock for one-click starts.
+  6. macOS will ask to allow "Screen Recording" for Terminal:
+     System Settings > Privacy & Security > Screen Recording >
+     turn on Terminal, then start Ihatechess again.
+
+THE CHESS ENGINE (Stockfish, free) - one time only
+  If the app says the engine is missing, click "Open download page",
+  download Stockfish, and unzip it INTO THIS FOLDER (or just leave it in
+  your Downloads folder). Restart Ihatechess; it finds it by itself.
+
+USING THE BOARD
+  - Drag pieces to play moves for BOTH sides; the engine calculates by itself.
+  - Top moves show as arrows: green = best, blue = 2nd, yellow = 3rd.
+    Untick "Show arrows" to hide them. "Play best move" plays the green one.
+  - Back / forward: the arrow buttons under the board (or the keyboard arrows).
+    "Take back" removes a move, "Reset" starts a new game.
+  - Load a game: copy the PGN or FEN on Chess.com (Share > PGN) or Lichess,
+    click "Paste..." and paste it. A Lichess game link works too.
+  - Set up any position: "Clear", then pick pieces under the board and click
+    squares (right-click removes a piece).
+  - Review: click "Review" at the top, then "Review game" to grade every move
+    from Blunder to Brilliant.
+
+READING A BOARD FROM YOUR SCREEN (optional, "Screen sync" tab)
+  1. Open your chess board (website or program) so it's visible.
+  2. Click "Calibrate board region" and drag a box around the board.
+  3. Set up the starting position and click "Capture piece set".
+  4. Click "Start screen sync".
+
+YOUR PICTURES ON THE LOADING SCREEN
+  Open the "gallery" folder. Add pictures there; the file name becomes the
+  caption (rename a picture to change it). Edit banner.txt to change the
+  scrolling names. See gallery/README.txt.
+
+FAIR PLAY: don't use engine help in games against other people.
+It breaks the rules of every chess site and gets accounts banned.

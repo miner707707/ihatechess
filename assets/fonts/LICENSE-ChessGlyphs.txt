@@ -1,0 +1,6 @@
+ChessGlyphs.ttf is a subset (chess symbols U+2654-265F only) of DejaVu Sans,
+renamed as the Bitstream Vera licence requires for modified versions.
+DejaVu fonts: Copyright (c) 2003 Bitstream, Inc. (Bitstream Vera) with DejaVu
+changes in the public domain. Bitstream Vera licence: permission is granted
+to use, copy, modify and distribute, provided the font is renamed if modified
+and the copyright notice is kept. Full text: https://dejavu-fonts.github.io/License.html

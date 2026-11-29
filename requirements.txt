@@ -1,0 +1,13 @@
+# Runtime (pinned: the versions Ihatechess 1.0 was built and tested with)
+PyQt6==6.12.1
+PyQt6-Qt6==6.12.1
+mss==10.2.0
+opencv-python-headless==5.1.0.95
+numpy==2.5.5
+chess==1.11.2
+scikit-learn==1.9.1
+platformdirs==4.14.9
+Pillow==13.0.0
+
+# Build the Windows .exe (build.bat)
+pyinstaller==6.22.3

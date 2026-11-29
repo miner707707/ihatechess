@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chessvision"
+version = "1.0.0"
+description = "Screen-based chessboard recognition, Stockfish analysis overlay and post-game review"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = [
+    "PyQt6>=6.6",
+    "mss>=9.0",
+    "opencv-python-headless>=4.8",
+    "numpy>=1.26",
+    "chess>=1.10",
+    "scikit-learn>=1.4",
+    "platformdirs>=4.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-qt>=4.3", "Pillow>=10.0"]
+
+[project.scripts]
+chessvision = "chessvision.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+chessvision = ["data/*.tsv.gz"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+    "engine: needs a working Stockfish binary (skipped when none is found)",
+    "gui: needs Qt (runs with QT_QPA_PLATFORM=offscreen)",
+]

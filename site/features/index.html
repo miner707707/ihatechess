@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Features: Ihatechess</title>
+<meta name="description" content="What Ihatechess does: top-3 arrows, evaluation bar, review from Blunder to Brilliant, Game Analysis from PGN, FEN or Lichess, board themes, piece sets and loading screens.">
+<meta name="color-scheme" content="light">
+<link rel="icon" href="../img/favicon.png">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="rail">
+  <a class="brand" href="../" aria-label="Ihatechess, home">IHATECHESS</a>
+  <button class="icon-btn menu-btn" type="button" aria-expanded="false" aria-controls="rail-nav" aria-label="Open menu" data-open-label="Open menu" data-close-label="Close menu"><span class="ic"></span></button>
+  <div class="rail-fig" aria-hidden="true">
+    <svg viewBox="0 0 240 300" fill="none" stroke="currentColor" stroke-width="1" stroke-linejoin="round">
+      <polygon class="fig-side" points="20,210 120,268 120,284 20,226"/>
+      <polygon class="fig-side" points="120,268 220,210 220,226 120,284"/>
+      <polygon class="fig-face" points="120,152 220,210 120,268 20,210"/>
+      <polygon class="fig-inset" points="120,170 189,210 120,250 51,210"/>
+      <line class="fig-guide" x1="56" y1="156" x2="56" y2="210"/>
+      <line class="fig-guide" x1="184" y1="156" x2="184" y2="210"/>
+      <g class="fig-plate" transform="translate(0 196)">
+        <polygon class="fig-side" points="56,0 120,37 120,43 56,6"/>
+        <polygon class="fig-side" points="120,37 184,0 184,6 120,43"/>
+        <polygon class="fig-face" points="120,-37 184,0 120,37 56,0"/>
+      </g>
+      <g class="fig-plate" transform="translate(0 176)">
+        <polygon class="fig-side" points="56,0 120,37 120,43 56,6"/>
+        <polygon class="fig-side" points="120,37 184,0 184,6 120,43"/>
+        <polygon class="fig-face" points="120,-37 184,0 120,37 56,0"/>
+        <polyline class="fig-inset" points="88,-18 120,0 152,-18"/>
+      </g>
+      <g class="fig-plate fig-top" transform="translate(0 156)">
+        <polygon class="fig-side" points="56,0 120,37 120,43 56,6"/>
+        <polygon class="fig-side" points="120,37 184,0 184,6 120,43"/>
+        <polygon class="fig-face" points="120,-37 184,0 120,37 56,0"/>
+      </g>
+    </svg>
+  </div>
+  <nav class="rail-nav" id="rail-nav" aria-label="Pages">
+    <ul>
+      <li><a href="../">Home</a></li>
+      <li><a href="../features/" aria-current="page">Features</a></li>
+      <li><a href="../download/">Download</a></li>
+      <li><a href="../play/">Play in browser</a></li>
+      <li><a href="../fair-play/">Fair play</a></li>
+      <li><a href="../about/">About &amp; credits</a></li>
+      <li><a href="../licence/">Licence</a></li>
+      <li><a href="../privacy/">Privacy</a></li>
+    </ul>
+  </nav>
+  <a class="btn btn-accent btn-block cta-fixed" href="../download/"><i class="corner" aria-hidden="true"></i><span>Download free</span></a>
+</header>
+<main id="main">
+<section class="work">
+  <div class="sec-head">
+    <h1 class="h-l">What it does</h1>
+    <p class="lead">Every feature below is in version 1.0. Analysis runs on your device with the free Stockfish engine.</p>
+  </div>
+  <div class="cases">
+    <article class="case">
+      <div class="case-in">
+        <div class="case-copy">
+          <h2 class="h-m">Top-3 arrows</h2>
+          <p class="case-tags cap"><span>Analyse</span><span>Desktop &amp; browser</span></p>
+          <p class="case-text">Stockfish analyses as you go. The top 3 moves appear as numbered rows and as arrows: green is best, blue second, yellow third. Untick Show arrows to hide them while analysis continues. Play best move plays the green arrow; Think time sets how long the engine thinks.</p>
+          <dl class='spec'><div><dt class="cap">Arrows</dt><dd>3</dd></div><div><dt class="cap">Colours</dt><dd>Green, blue, yellow</dd></div></dl>
+        </div>
+        <div class="case-media"><figure class="shot-fig"><img src="../img/overlay.webp" alt="Three engine arrows in green, blue and yellow over a chessboard" width="540" height="540" loading="lazy" decoding="async"></figure></div>
+      </div>
+    </article>
+    <article class="case">
+      <div class="case-in">
+        <div class="case-copy">
+          <h2 class="h-m">Evaluation bar</h2>
+          <p class="case-tags cap"><span>Analyse</span></p>
+          <p class="case-text">A bar next to the board shows who is ahead. Scores are from White's point of view: +0.35, -1.20, M3 when White mates in 3, -M2 when Black mates in 2.</p>
+          <dl class='spec'><div><dt class="cap">Point of view</dt><dd>White</dd></div></dl>
+        </div>
+        <div class="case-media"><figure class="shot-fig"><img src="../img/main_analyse.webp" alt="The analyse view with the evaluation bar to the left of the board" width="1280" height="860" loading="lazy" decoding="async"></figure></div>
+      </div>
+    </article>
+    <article class="case">
+      <div class="case-in">
+        <div class="case-copy">
+          <h2 class="h-m">Review: Blunder to Brilliant</h2>
+          <p class="case-tags cap"><span>Review</span></p>
+          <p class="case-text">Grades every move on Chess.com's published expected-points scale: Best, Excellent, Good, Inaccuracy, Mistake and Blunder. Brilliant is a good piece sacrifice that leaves a better position; Great is the only good move. Plus Book, Forced, Miss and Missed Win. You get accuracy per side, an estimated performance, badges in the move list and on the board, a move-by-move table and annotated PGN export.</p>
+          <dl class='spec'><div><dt class="cap">Excellent</dt><dd>&le; 0.02</dd></div><div><dt class="cap">Good</dt><dd>&le; 0.05</dd></div><div><dt class="cap">Inaccuracy</dt><dd>&le; 0.10</dd></div><div><dt class="cap">Mistake</dt><dd>&le; 0.20</dd></div><div><dt class="cap">Blunder</dt><dd>&gt; 0.20</dd></div></dl>
+        </div>
+        <div class="case-media"><figure class="shot-fig"><img src="../img/main_review.webp" alt="The review view: accuracy for each side, counts per category and a badge on every move" width="1280" height="860" loading="lazy" decoding="async"></figure></div>
+      </div>
+    </article>
+    <article class="case">
+      <div class="case-in">
+        <div class="case-copy">
+          <h2 class="h-m">Game Analysis from PGN, FEN or Lichess</h2>
+          <p class="case-tags cap"><span>Import</span></p>
+          <p class="case-text">Paste a PGN or a FEN, upload a .pgn file, or paste a Lichess game link, then press Analyse. While you play, the name of the opening is shown above the move list. On Chess.com use Share, PGN, Copy PGN. Chess.com links can't be downloaded directly, so copy the PGN there.</p>
+          <dl class='spec'><div><dt class="cap">Sources</dt><dd>PGN, FEN, Lichess</dd></div></dl>
+        </div>
+        <div class="case-media"><figure class="shot-fig"><img src="../img/main_analyse.webp" alt="The Game Analysis card with Load game from PGN, a text box and an Upload PGN file button" width="1280" height="860" loading="lazy" decoding="async"></figure></div>
+      </div>
+    </article>
+    <article class="case">
+      <div class="case-in">
+        <div class="case-copy">
+          <h2 class="h-m">Board themes and piece sets</h2>
+          <p class="case-tags cap"><span>Settings</span></p>
+          <p class="case-text">Four board colour themes: Green (default), Blue, Brown and Slate. Ten freely licensed piece designs from the Lichess project: Celtic (default), Classic, Merida, Papercut, Chessnut, Fantasy, Spatial, Wood, Modern and Totoy, plus a built-in Simple set. Coordinates, arrows and Reduce motion can be switched in Settings.</p>
+          <dl class='spec'><div><dt class="cap">Board themes</dt><dd>4</dd></div><div><dt class="cap">Piece designs</dt><dd>10</dd></div></dl>
+        </div>
+        <div class="case-media"></div>
+      </div>
+    </article>
+    <article class="case">
+      <div class="case-in">
+        <div class="case-copy">
+          <h2 class="h-m">Animated loading screen</h2>
+          <p class="case-tags cap"><span>Look</span></p>
+          <p class="case-text">While the app starts or a review runs, a loading screen shows chess fun facts and slides through pictures you put in the app's gallery folder. Without pictures it shows falling pieces.</p>
+          
+        </div>
+        <div class="case-media"><figure class="shot-fig"><img src="../img/loading_screen.webp" alt="The loading screen with the Ihatechess logo, a progress bar and a chess fun fact" width="864" height="512" loading="lazy" decoding="async"></figure></div>
+      </div>
+    </article>
+  </div>
+</section>
+</main>
+<footer class="foot">
+  <div class="foot-top">
+    <div>
+      <p class="foot-lead h-s">Ihatechess is a free, open-source chess analysis app for Windows, macOS and the browser.</p>
+      <a class="link cap" href="https://github.com/miner707707/ihatechess">Source code on GitHub</a>
+    </div>
+    <nav class="foot-col" aria-label="Footer">
+      <a class="link cap" href="../">Home</a>
+      <a class="link cap" href="../features/">Features</a>
+      <a class="link cap" href="../download/">Download</a>
+      <a class="link cap" href="../play/">Play in browser</a>
+    </nav>
+    <div class="foot-col">
+      <a class="link cap" href="../fair-play/">Fair play</a>
+      <a class="link cap" href="../about/">About &amp; credits</a>
+      <a class="link cap" href="../licence/">Licence</a>
+      <a class="link cap" href="../privacy/">Privacy</a>
+    </div>
+  </div>
+  <p class="mark" style="--len:10" aria-hidden="true">IHATECHESS</p>
+  <div class="foot-base cap"><span>&copy; 2026 Ihatechess &middot; GPLv3</span><span>No cookies, no trackers</span></div>
+</footer>
+</body>
+</html>

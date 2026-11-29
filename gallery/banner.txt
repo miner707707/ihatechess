@@ -1,0 +1,2 @@
+# Optional: names for the scrolling banner, one per line.
+# Leave empty to use the captions (file names) of your pictures.

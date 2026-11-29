@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ihatechess: free chess analysis with Stockfish</title>
+<meta name="description" content="Free, open-source chess analysis for Windows, macOS and the browser: Stockfish's top 3 moves as arrows, an evaluation bar and a review from Blunder to Brilliant.">
+<meta name="color-scheme" content="light">
+<link rel="icon" href="img/favicon.png">
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="rail">
+  <a class="brand" href="./" aria-label="Ihatechess, home">IHATECHESS</a>
+  <button class="icon-btn menu-btn" type="button" aria-expanded="false" aria-controls="rail-nav" aria-label="Open menu" data-open-label="Open menu" data-close-label="Close menu"><span class="ic"></span></button>
+  <div class="rail-fig" aria-hidden="true">
+    <svg viewBox="0 0 240 300" fill="none" stroke="currentColor" stroke-width="1" stroke-linejoin="round">
+      <polygon class="fig-side" points="20,210 120,268 120,284 20,226"/>
+      <polygon class="fig-side" points="120,268 220,210 220,226 120,284"/>
+      <polygon class="fig-face" points="120,152 220,210 120,268 20,210"/>
+      <polygon class="fig-inset" points="120,170 189,210 120,250 51,210"/>
+      <line class="fig-guide" x1="56" y1="156" x2="56" y2="210"/>
+      <line class="fig-guide" x1="184" y1="156" x2="184" y2="210"/>
+      <g class="fig-plate" transform="translate(0 196)">
+        <polygon class="fig-side" points="56,0 120,37 120,43 56,6"/>
+        <polygon class="fig-side" points="120,37 184,0 184,6 120,43"/>
+        <polygon class="fig-face" points="120,-37 184,0 120,37 56,0"/>
+      </g>
+      <g class="fig-plate" transform="translate(0 176)">
+        <polygon class="fig-side" points="56,0 120,37 120,43 56,6"/>
+        <polygon class="fig-side" points="120,37 184,0 184,6 120,43"/>
+        <polygon class="fig-face" points="120,-37 184,0 120,37 56,0"/>
+        <polyline class="fig-inset" points="88,-18 120,0 152,-18"/>
+      </g>
+      <g class="fig-plate fig-top" transform="translate(0 156)">
+        <polygon class="fig-side" points="56,0 120,37 120,43 56,6"/>
+        <polygon class="fig-side" points="120,37 184,0 184,6 120,43"/>
+        <polygon class="fig-face" points="120,-37 184,0 120,37 56,0"/>
+      </g>
+    </svg>
+  </div>
+  <nav class="rail-nav" id="rail-nav" aria-label="Pages">
+    <ul>
+      <li><a href="./" aria-current="page">Home</a></li>
+      <li><a href="features/">Features</a></li>
+      <li><a href="download/">Download</a></li>
+      <li><a href="play/">Play in browser</a></li>
+      <li><a href="fair-play/">Fair play</a></li>
+      <li><a href="about/">About &amp; credits</a></li>
+      <li><a href="licence/">Licence</a></li>
+      <li><a href="privacy/">Privacy</a></li>
+    </ul>
+  </nav>
+  <a class="btn btn-accent btn-block cta-fixed" href="download/"><i class="corner" aria-hidden="true"></i><span>Download free</span></a>
+</header>
+<main id="main">
+<section class="hero">
+  <div class="hero-pills">
+    <span class="pill pill-box cap">Free &amp; open</span>
+    <span class="hero-wire" aria-hidden="true"><span class="signal"></span></span>
+    <span class="pill cap">Win &middot; Mac &middot; Web</span>
+  </div>
+  <h1 class="hero-title h-xl">Play or paste a game. Stockfish shows the best moves and grades every one.</h1>
+  <div class="hero-foot">
+    <div class="hero-copy">
+      <p class="lead">A chess analysis app: it shows the top 3 moves as arrows, an evaluation bar, and a full review that grades every move from Blunder to Brilliant. It can also read a board from your screen and draw the analysis over it.</p>
+      <div class="actions">
+        <a class="btn btn-accent" href="download/"><i class="corner" aria-hidden="true"></i>Download</a>
+        <a class="btn btn-line" href="play/"><i class="corner" aria-hidden="true"></i>Play in browser</a>
+        <a class="link cap" href="https://github.com/miner707707/ihatechess">Source code</a>
+      </div>
+    </div>
+    <figure class="hero-fig">
+      <figcaption class="dim cap">The analyse view</figcaption>
+      <div class="hero-ph"><div class="hero-breath"><img src="img/main_analyse.webp" alt="Ihatechess analyse view: a chessboard with green, blue and yellow arrows for the top three moves, the evaluation bar on the left and the Game Analysis panel on the right" width="1280" height="860"></div></div>
+    </figure>
+  </div>
+</section>
+<section class="layers">
+  <div class="layers-text">
+    <h2 class="h-l">Three things it does, all on your own computer.</h2>
+    <ol class="layer-notes">
+      <li class="layer-note"><h3>Analyse</h3><p>Stockfish calculates as you go. The top 3 moves appear as arrows: green is best, blue second, yellow third.</p></li>
+      <li class="layer-note"><h3>Review</h3><p>Every move is graded from Blunder to Brilliant, with accuracy per side and an estimated performance.</p></li>
+      <li class="layer-note"><h3>Screen sync</h3><p>Optional: read a board from your screen and draw the arrows over it. The overlay is an ordinary window that shows up in screenshots and screen sharing.</p></li>
+    </ol>
+  </div>
+  <figure class="shot-fig"><img src="img/overlay.webp" alt="The overlay over a chessboard: three arrows for the engine's best moves and an evaluation bar at the side" width="540" height="540" loading="lazy" decoding="async"><figcaption class="cap">The overlay: arrows and evaluation bar drawn over a board</figcaption></figure>
+</section>
+<section>
+  <div class="notice prose">
+    <h2 class="h-m">Fair play</h2>
+    <p>Use Ihatechess for finished games, studying positions, broadcasts, games against bots, and boards you own. Engine help in games against other people breaks the rules of every major chess site.</p>
+    <p><a class="inline-link" href="fair-play/">Read the full fair-play notice</a></p>
+  </div>
+</section>
+</main>
+<footer class="foot">
+  <div class="foot-top">
+    <div>
+      <p class="foot-lead h-s">Ihatechess is a free, open-source chess analysis app for Windows, macOS and the browser.</p>
+      <a class="link cap" href="https://github.com/miner707707/ihatechess">Source code on GitHub</a>
+    </div>
+    <nav class="foot-col" aria-label="Footer">
+      <a class="link cap" href="./">Home</a>
+      <a class="link cap" href="features/">Features</a>
+      <a class="link cap" href="download/">Download</a>
+      <a class="link cap" href="play/">Play in browser</a>
+    </nav>
+    <div class="foot-col">
+      <a class="link cap" href="fair-play/">Fair play</a>
+      <a class="link cap" href="about/">About &amp; credits</a>
+      <a class="link cap" href="licence/">Licence</a>
+      <a class="link cap" href="privacy/">Privacy</a>
+    </div>
+  </div>
+  <p class="mark" style="--len:10" aria-hidden="true">IHATECHESS</p>
+  <div class="foot-base cap"><span>&copy; 2026 Ihatechess &middot; GPLv3</span><span>No cookies, no trackers</span></div>
+</footer>
+</body>
+</html>

@@ -1,0 +1,28 @@
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+*.nnue
+build/
+dist/
+
+# Personal loading-screen pictures (third-party photos/art): never commit
+gallery/*
+!gallery/README.txt
+!gallery/banner.txt
+dist/
+
+# Brand artwork supplied by the user (third-party origin): never commit
+assets/brand/
+assets/source/
+
+# mobile: user-supplied logo is copied in at publish time
+mobile/logo.png
+mobile/gallery/
+
+# Windows build
+build/
+dist/
+.buildenv/
+/Ihatechess.exe
+.worktrees/
