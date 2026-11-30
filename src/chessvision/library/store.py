@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from dataclasses import astuple, dataclass, fields
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # 2: coach facts and reports
 
 
 class LibraryError(Exception):
@@ -92,6 +92,28 @@ class Library:
             self._run("INSERT OR REPLACE INTO archives VALUES (?, ?, ?, ?, ?, ?)",
                       (st.source, st.username, st.archive, st.etag, st.fetched_at, int(st.complete)))
 
+    def save_facts(self, game_id: str, data: str) -> None:
+        with self._db:
+            self._run("INSERT OR REPLACE INTO facts VALUES (?, ?)", (game_id, data))
+
+    def load_facts(self, game_ids: list[str]) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for i in range(0, len(game_ids), 500):  # SQLite caps the number of ? in one statement
+            chunk = game_ids[i:i + 500]
+            out.update(self._run(f"SELECT game_id, data FROM facts WHERE game_id IN ({','.join('?' * len(chunk))})",
+                                 tuple(chunk)).fetchall())
+        return out
+
+    def save_report(self, username: str, persona: str, text: str, created: int) -> None:
+        with self._db:
+            self._run("INSERT INTO reports VALUES (?, ?, ?, ?)", (username, persona, created, text))
+
+    def reports(self, username: str) -> list[tuple[int, str, str]]:
+        """(created, persona, text), newest first."""
+        rows = self._run("SELECT created, persona, text FROM reports WHERE username = ? ORDER BY created DESC",
+                         (username,))
+        return [tuple(r) for r in rows]  # type: ignore[misc]
+
 
 def open_library(path: Path) -> Library:
     """Open (or create) the library at ``path``. Raises LibraryError if the file is unusable."""
@@ -99,12 +121,14 @@ def open_library(path: Path) -> Library:
     try:
         conn = sqlite3.connect(path, check_same_thread=False)
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-        if version == 0:
-            with conn:
+        if version < SCHEMA_VERSION:
+            with conn:  # every statement is idempotent, so any older library is brought up to date
                 conn.execute(f"CREATE TABLE IF NOT EXISTS games ({', '.join(_COLS)}, PRIMARY KEY (id))")
                 conn.execute("CREATE INDEX IF NOT EXISTS games_by_user ON games (username, end_time)")
                 conn.execute("CREATE TABLE IF NOT EXISTS archives (source, username, archive, etag, fetched_at,"
                              " complete, PRIMARY KEY (source, username, archive))")
+                conn.execute("CREATE TABLE IF NOT EXISTS facts (game_id PRIMARY KEY, data)")
+                conn.execute("CREATE TABLE IF NOT EXISTS reports (username, persona, created, text)")
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     except sqlite3.DatabaseError as exc:
         raise LibraryError(f"{path}: {exc}") from exc
