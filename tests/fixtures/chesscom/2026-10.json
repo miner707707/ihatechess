@@ -1,0 +1,95 @@
+{
+ "games": [
+  {
+   "url": "https://www.chess.com/game/live/g-win",
+   "time_control": "180",
+   "end_time": 1790000100,
+   "rated": true,
+   "uuid": "g-win",
+   "time_class": "blitz",
+   "rules": "chess",
+   "eco": "https://www.chess.com/openings/Kings-Pawn-Opening",
+   "white": {
+    "rating": 1210,
+    "result": "win",
+    "username": "IHC_Alpha",
+    "uuid": "w-g-win"
+   },
+   "black": {
+    "rating": 1185,
+    "result": "checkmated",
+    "username": "ihc_beta",
+    "uuid": "b-g-win"
+   },
+   "pgn": "[Event \"Live Chess\"]\n[Site \"Chess.com\"]\n[White \"IHC_Alpha\"]\n[Black \"ihc_beta\"]\n[Result \"1-0\"]\n[ECO \"C50\"]\n[TimeControl \"180\"]\n\n1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0\n"
+  },
+  {
+   "url": "https://www.chess.com/game/live/g-draw",
+   "time_control": "180",
+   "end_time": 1790000200,
+   "rated": true,
+   "uuid": "g-draw",
+   "time_class": "rapid",
+   "rules": "chess",
+   "eco": "https://www.chess.com/openings/Kings-Pawn-Opening",
+   "white": {
+    "rating": 1210,
+    "result": "repetition",
+    "username": "ihc_beta",
+    "uuid": "w-g-draw"
+   },
+   "black": {
+    "rating": 1185,
+    "result": "repetition",
+    "username": "IHC_Alpha",
+    "uuid": "b-g-draw"
+   },
+   "pgn": "[Event \"Live Chess\"]\n[Site \"Chess.com\"]\n[White \"ihc_beta\"]\n[Black \"IHC_Alpha\"]\n[Result \"1/2-1/2\"]\n[ECO \"B01\"]\n[TimeControl \"180\"]\n\n1. e4 d5 2. exd5 Qxd5 3. Nc3 Qd8 4. Nb1 Qd5 5. Nc3 Qd8 1/2-1/2\n"
+  },
+  {
+   "url": "https://www.chess.com/game/live/g-960",
+   "time_control": "180",
+   "end_time": 1790000000,
+   "rated": true,
+   "uuid": "g-960",
+   "time_class": "blitz",
+   "rules": "chess960",
+   "eco": "https://www.chess.com/openings/Kings-Pawn-Opening",
+   "white": {
+    "rating": 1210,
+    "result": "win",
+    "username": "IHC_Alpha",
+    "uuid": "w-g-960"
+   },
+   "black": {
+    "rating": 1185,
+    "result": "resigned",
+    "username": "ihc_beta",
+    "uuid": "b-g-960"
+   },
+   "pgn": "[Event \"Live Chess\"]\n[Site \"Chess.com\"]\n[White \"IHC_Alpha\"]\n[Black \"ihc_beta\"]\n[Result \"1-0\"]\n[ECO \"A00\"]\n[TimeControl \"180\"]\n\n1. e4 e5 1-0\n"
+  },
+  {
+   "url": "https://www.chess.com/game/live/g-nopgn",
+   "time_control": "180",
+   "end_time": 1790000000,
+   "rated": true,
+   "uuid": "g-nopgn",
+   "time_class": "blitz",
+   "rules": "chess",
+   "eco": "https://www.chess.com/openings/Kings-Pawn-Opening",
+   "white": {
+    "rating": 1210,
+    "result": "win",
+    "username": "IHC_Alpha",
+    "uuid": "w-g-nopgn"
+   },
+   "black": {
+    "rating": 1185,
+    "result": "timeout",
+    "username": "ihc_beta",
+    "uuid": "b-g-nopgn"
+   }
+  }
+ ]
+}
