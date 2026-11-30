@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable
 
 import chess
@@ -16,7 +17,7 @@ from chessvision.coach.insights import GameFacts, profile
 from chessvision.coach.moments import find_moments
 from chessvision.coach.narrator import explain, facts, prioritise
 from chessvision.coach.personas import PERSONAS, Persona
-from chessvision.coach.reports import build_report, save_report
+from chessvision.coach.reports import build_report, load_reports, save_report
 from chessvision.coach.training import Exercise, plan
 from chessvision.library.store import Library, StoredGame
 from chessvision.pro.entitlement import Entitlements, Feature
@@ -73,6 +74,7 @@ class CoachView(QWidget):
         self.library, self.username, self.run_batch = library, username, run_batch
         self._game: tuple[chess.Board, GameReview] | None = None
         self._exercises: list[Exercise] = []
+        self.practising: Exercise | None = None
         self._cancel = threading.Event()
         self._sig = _Signals()
         self._sig.progress.connect(lambda d, t: self.status.setText(f"Analysing your games… {d} of {t}"))
@@ -99,6 +101,7 @@ class CoachView(QWidget):
         self.ask_ai.setToolTip("Sends only the mistakes found above and the coach's name to the Ihatechess server.")
         self.ask_ai.clicked.connect(self._ask_ai)
         self.ask_ai.setEnabled(False)
+        self.ask_ai.setVisible(ai is not None)  # hidden until an AI server is set up (coach.ai_url)
         lay.addWidget(self.ask_ai)
         row = QHBoxLayout()
         self.games_count = QSpinBox()
@@ -116,6 +119,10 @@ class CoachView(QWidget):
         lay.addWidget(self.status)
         self.chart = TrendChart()
         lay.addWidget(self.chart)
+        self.saved = QComboBox()
+        self.saved.setToolTip("Reports you saved earlier (kept on your PC, available offline)")
+        self.saved.currentIndexChanged.connect(self._show_saved)
+        lay.addWidget(self.saved)
         self.report = QPlainTextEdit()
         self.report.setReadOnly(True)
         lay.addWidget(self.report, 1)
@@ -124,6 +131,7 @@ class CoachView(QWidget):
         self.practise_btn = QPushButton("Practise this position")
         self.practise_btn.clicked.connect(self._practise)
         lay.addWidget(self.practise_btn)
+        self.load_saved()
 
     def refresh_coaches(self, keep: str = "") -> None:
         """List the coaches this copy may use (after activating Pro, call again)."""
@@ -224,9 +232,41 @@ class CoachView(QWidget):
         self.training.addItems([e.prompt for e in self._exercises])
         if self.library is not None:
             save_report(self.library, self.username(), self.persona.id, text)
+            self.load_saved()
         self.status.setText(f"Report saved ({prof.games} games). It stays available offline.")
+
+    def load_saved(self) -> None:
+        """Fill the list of saved reports (newest first) and show the newest."""
+        from chessvision.coach.personas import PERSONAS as ALL
+
+        names = {p.id: p.name for p in ALL}
+        self._saved = load_reports(self.library, self.username()) if self.library and self.username() else []
+        self.saved.blockSignals(True)
+        self.saved.clear()
+        for created, persona, _text in self._saved:
+            self.saved.addItem(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(created))} · {names.get(persona, persona)}")
+        self.saved.setVisible(bool(self._saved))
+        self.saved.blockSignals(False)
+        self._show_saved(0)
+
+    def _show_saved(self, index: int) -> None:
+        if 0 <= index < len(getattr(self, "_saved", [])):
+            self.report.setPlainText(self._saved[index][2])
+
+    def check_move(self, san: str) -> bool:
+        """The player's answer to the position being practised; says right or wrong. True if right."""
+        ex, self.practising = self.practising, None
+        if ex is None:
+            return False
+        if san == ex.solution:
+            self.status.setText(f"Correct! {san} was the move. Pick another position to keep training.")
+            return True
+        self.status.setText(f"Not quite: you played {san}; the move was {ex.solution}. Try the next one.")
+        return False
 
     def _practise(self) -> None:
         row = self.training.currentRow()
         if 0 <= row < len(self._exercises):
+            self.practising = self._exercises[row]
+            self.status.setText(f"{self.practising.prompt} Play your move on the board (arrows are hidden).")
             self.practise.emit(self._exercises[row].fen)

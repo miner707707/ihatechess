@@ -65,8 +65,15 @@
     <h1 class="h-l">Privacy</h1>
     <ul>
       <li>This website sets no cookies and has no trackers or analytics. Fonts and images are served from this site.</li>
-      <li>The desktop app has no account and sends nothing to us. It stores its settings and games on your device. Analysis runs on your computer with Stockfish.</li>
-      <li>The app only goes online when you ask it to: for example to download a Lichess game you pasted a link to.</li>
+      <li>The desktop app has no account and sends nothing to us. It stores its settings, saved games and coach reports on your device. Analysis and the coach run on your computer with Stockfish.</li>
+      <li>The app goes online for these things only:
+        <ul>
+          <li>When it starts, it asks this website whether a newer version exists (turn it off with <code>"ui": {"check_updates": false}</code> in <code>config.json</code>). The website sees the request like any page visit.</li>
+          <li>When you click Sync in Games, it asks Chess.com's public API for your public games. Chess.com receives the username you typed; no password is ever asked for or sent.</li>
+          <li>When you paste a Lichess game link, it downloads that game from Lichess.</li>
+        </ul>
+      </li>
+      <li>The AI coach (coming in a later update) will send the mistakes the app found and your coach's name to the Ihatechess server when you ask it a question; never your games, username or files. This page will be updated before it starts.</li>
       <li>Play in browser runs on your device. Its fonts, the chess.js library and the Stockfish engine are served from this site too.</li>
       <li>GitHub hosts this site and the downloads; see GitHub's privacy statement for what GitHub logs.</li>
     </ul>
@@ -78,6 +85,7 @@
     <div>
       <p class="foot-lead h-s">Ihatechess is a free, open-source chess analysis app for Windows, macOS and the browser.</p>
       <a class="link cap" href="https://github.com/miner707707/ihatechess">Source code on GitHub</a>
+      <a class="link cap" href="https://www.tiktok.com/@chesshatei">TikTok @chesshatei</a>
     </div>
     <nav class="foot-col" aria-label="Footer">
       <a class="link cap" href="../">Home</a>

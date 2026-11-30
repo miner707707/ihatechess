@@ -93,3 +93,21 @@ def test_month_url_must_belong_to_the_player() -> None:
     with pytest.raises(SourceError) as e:
         ChessCom(http).month("ihc_alpha", "https://evil.example/games/2026/10", etag="")
     assert e.value.kind == "bad_data" and http.calls == []
+
+
+def test_dropped_connection_is_offline() -> None:
+    import http.client
+
+    with pytest.raises(SourceError) as e:
+        ChessCom(FakeHttp(error=http.client.IncompleteRead(b"partial"))).archives("ihc_alpha")
+    assert e.value.kind == "offline"
+
+
+def test_malformed_entries_are_skipped_not_fatal() -> None:
+    import json
+
+    good = json.loads((FIX / "2026-10.json").read_bytes())["games"][0]
+    weird = [{**good, "uuid": "w1", "white": "just-a-name"}, {**good, "uuid": "w2", "end_time": "soon"}, "not a dict"]
+    http = FakeHttp({ARCHIVE: (200, {}, json.dumps({"games": [good, *weird]}).encode())})
+    month = ChessCom(http).month("ihc_alpha", ARCHIVE, etag="")
+    assert [g.id for g in month.games] == ["chesscom:g-win"] and month.skipped == 3

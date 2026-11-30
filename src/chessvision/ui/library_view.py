@@ -78,6 +78,18 @@ class LibraryView(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.table.doubleClicked.connect(lambda _i: self._analyse())
         lay.addWidget(self.table, 1)
+        pager = QHBoxLayout()
+        self.newer = QPushButton("‹ Newer")
+        self.older = QPushButton("Older ›")
+        self.page_label = QLabel("")
+        self.page_label.setObjectName("caption")
+        self.newer.clicked.connect(lambda: self._page(-1))
+        self.older.clicked.connect(lambda: self._page(1))
+        pager.addWidget(self.newer)
+        pager.addWidget(self.page_label, 1)
+        pager.addWidget(self.older)
+        lay.addLayout(pager)
+        self._offset = 0
         self.analyse = QPushButton("Analyse this game")
         self.analyse.clicked.connect(self._analyse)
         lay.addWidget(self.analyse)
@@ -92,13 +104,21 @@ class LibraryView(QWidget):
         user = self.username.text().strip().lower()
         if self.library is None or not user:
             self._fill([])
+            self.page_label.setText("")
+            self.newer.setEnabled(False)
+            self.older.setEnabled(False)
             return
         try:
-            self._fill(self.library.games(user, limit=self.page_size))
             total = self.library.count(user)
+            self._offset = max(0, min(self._offset, (total - 1) // self.page_size * self.page_size))
+            self._fill(self.library.games(user, limit=self.page_size, offset=self._offset))
         except LibraryError as exc:
             self.status.setText(f"Library error: {exc}")
             return
+        shown = self.table.rowCount()
+        self.page_label.setText(f"Games {self._offset + 1}–{self._offset + shown} of {total}" if total else "")
+        self.newer.setEnabled(self._offset > 0)
+        self.older.setEnabled(self._offset + shown < total)
         if total and not self.status.text():
             self.status.setText(f"{total} saved games (available offline).")
 
@@ -111,6 +131,10 @@ class LibraryView(QWidget):
             cells = (time.strftime("%Y-%m-%d", time.localtime(g.end_time)), opp, f"{word} ({colour})", g.time_class)
             for c, text in enumerate(cells):
                 self.table.setItem(r, c, QTableWidgetItem(text))
+
+    def _page(self, step: int) -> None:
+        self._offset = max(0, self._offset + step * self.page_size)
+        self.refresh()
 
     def _analyse(self) -> None:
         row = self.table.currentRow()
@@ -135,15 +159,24 @@ class LibraryView(QWidget):
         self.sync_btn.setEnabled(False)
         self.status.setText("Syncing with Chess.com…")
         lib, src, sig = self.library, self.source, self._sig
-        threading.Thread(target=lambda: sig.done.emit(sync_user(src, lib, name, progress=sig.progress.emit, ent=ent)),
-                         daemon=True, name="chesscom-sync").start()
+        def work() -> None:
+            try:
+                sig.done.emit(sync_user(src, lib, name, progress=sig.progress.emit, ent=ent))
+            except Exception as exc:  # noqa: BLE001 - reported in the status line; the button must come back
+                sig.done.emit(exc)
+        threading.Thread(target=work, daemon=True, name="chesscom-sync").start()
 
     def _on_progress(self, done: int, total: int) -> None:
         self.status.setText(f"Syncing with Chess.com… month {done} of {total}")
 
-    def _on_done(self, res: SyncResult) -> None:
+    def _on_done(self, res: SyncResult | Exception) -> None:
         self._busy = False
         self.sync_btn.setEnabled(True)
+        self._offset = 0
+        if isinstance(res, Exception):
+            self.status.setText(f"Sync stopped: {res}. Your saved games are still here.")
+            self.refresh()
+            return
         self.status.setText("")
         self.refresh()
         total = self.table.rowCount() if self.library is None else self.library.count(self.username.text().strip().lower())

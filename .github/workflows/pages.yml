@@ -97,11 +97,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          TITLE=$(grep -m1 "^## ${VERSION}" CHANGELOG.md | sed 's/^## //')   # e.g. "2.0.0: the release update"
           awk "/^## ${VERSION}/{f=1;next} /^## /{f=0} f" CHANGELOG.md > notes.md
           printf '\nWindows: Ihatechess-Setup.exe (installer) or Ihatechess.exe (no install). Browser: https://miner707707.github.io/ihatechess/play/\n' >> notes.md
           cd site/download
           gh release create "v${VERSION}" Ihatechess-Setup.exe Ihatechess.exe Ihatechess-windows.zip Ihatechess-mobile.zip \
-            SHA256SUMS.txt --target "$GITHUB_SHA" --title "Ihatechess ${VERSION}" --notes-file ../../notes.md
+            SHA256SUMS.txt --target "$GITHUB_SHA" --title "Ihatechess ${TITLE:-$VERSION}" --notes-file ../../notes.md
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

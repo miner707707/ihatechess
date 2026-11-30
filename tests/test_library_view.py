@@ -85,3 +85,37 @@ def test_unofficial_notice_visible(qtbot, tmp_path: Path) -> None:
     v = _view(qtbot, tmp_path, FakeSource())
     v.show()
     assert v.notice.text() == UNOFFICIAL and v.notice.isVisible()
+
+
+class Exploding(FakeSource):
+    def __init__(self, exc: Exception) -> None:
+        super().__init__()
+        self.exc = exc
+
+    def month(self, username: str, archive: str, etag: str) -> MonthResult:
+        raise self.exc
+
+
+@pytest.mark.parametrize("exc", [RuntimeError("socket gone"), __import__("chessvision.library.store",
+                                 fromlist=["LibraryError"]).LibraryError("database is locked")])
+def test_unexpected_sync_error_does_not_jam_the_button(qtbot, tmp_path: Path, exc: Exception) -> None:
+    v = _view(qtbot, tmp_path, Exploding(exc))
+    v.sync()
+    qtbot.waitUntil(lambda: v.sync_btn.isEnabled(), timeout=5000)
+    assert "Sync stopped" in v.status.text() and str(exc) in v.status.text() and not v._busy
+
+
+def test_paging_reaches_older_games(qtbot, tmp_path: Path) -> None:
+    from chessvision.ui.library_view import LibraryView
+
+    lib = open_library(tmp_path / "l.db")
+    lib.upsert([_g(n) for n in range(1, 6)])  # 5 games, newest is opp5
+    v = LibraryView(lib, FakeSource(), username="ihc_alpha", page_size=2)
+    qtbot.addWidget(v)
+    assert [v.table.item(r, 1).text() for r in range(v.table.rowCount())] == ["opp5", "opp4"]
+    assert not v.newer.isEnabled() and "1–2 of 5" in v.page_label.text()
+    v.older.click()
+    v.older.click()
+    assert [v.table.item(r, 1).text() for r in range(v.table.rowCount())] == ["opp1"] and not v.older.isEnabled()
+    v.newer.click()
+    assert [v.table.item(r, 1).text() for r in range(v.table.rowCount())] == ["opp3", "opp2"]

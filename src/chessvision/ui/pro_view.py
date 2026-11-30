@@ -14,7 +14,7 @@ from chessvision.pro.licence import verify
 from chessvision.ui.panels import heading
 from chessvision.ui.theme import SPACE
 
-PRICE = "$4.99 a month or $39.99 a year"
+PRICE = "from update 2.1, for a fixed price (planned: $4.99 a month or $39.99 a year)"
 
 
 class ProView(QWidget):
@@ -44,7 +44,7 @@ class ProView(QWidget):
         note.setObjectName("caption")
         note.setWordWrap(True)
         lay.addWidget(note)
-        self.buy = QPushButton("Get Pro" if sales_open and buy_url else "Pro is not on sale yet")
+        self.buy = QPushButton("Get Pro" if sales_open and buy_url else "Pro arrives in update 2.1")
         self.buy.setEnabled(bool(sales_open and buy_url))
         self.buy.clicked.connect(lambda: webbrowser.open(buy_url))
         lay.addWidget(self.buy)

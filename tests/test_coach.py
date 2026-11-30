@@ -108,3 +108,28 @@ def test_an_even_trade_is_not_missed_material() -> None:
     assert not _wins_material(b, b.parse_san("exd5"))
     b = chess.Board("4k3/8/2p5/3q4/4P3/8/8/4K3 w - - 0 1")  # pawn takes a defended queen: wins material
     assert _wins_material(b, b.parse_san("exd5"))
+
+
+def test_an_even_trade_is_not_called_a_hanging_piece() -> None:
+    from chessvision.coach.moments import find_moments
+    from tests_support import review_of
+
+    # 1.e4 e5 2.Nf3 Nc6 3.Bb5 a6 4.Bxc6 (the engine calls giving up the bishop a mistake) dxc6
+    plan = [("e2e4", [("e2e4", Cp(30))]), ("e7e5", [("e7e5", Cp(30))]), ("g1f3", [("g1f3", Cp(30))]),
+            ("b8c6", [("b8c6", Cp(30))]), ("f1b5", [("f1b5", Cp(30))]), ("a7a6", [("a7a6", Cp(30))]),
+            ("b5c6", [("b5a4", Cp(30))]), ("d7c6", [("d7c6", Cp(-150))])]
+    board, review = review_of(plan, [("e1g1", Cp(-150))])
+    [m] = find_moments(board, review.rows)
+    assert m.san == "Bxc6" and m.kind != "hung_piece"
+
+
+def test_a_piece_the_engine_does_not_take_is_not_called_hanging() -> None:
+    from chessvision.coach.moments import find_moments
+    from tests_support import review_of
+
+    # 1.e4 e5 2.Ba6?! - attacked by b7, but the engine's best reply is not bxa6 (say, a pin makes it bad)
+    plan = [("e2e4", [("e2e4", Cp(30))]), ("e7e5", [("e7e5", Cp(30))]),
+            ("f1a6", [("g1f3", Cp(30))]), ("g8f6", [("g8f6", Cp(-250))])]
+    board, review = review_of(plan, [("e1f1", Cp(-250))])
+    [m] = find_moments(board, review.rows)
+    assert m.san == "Ba6" and m.kind != "hung_piece"

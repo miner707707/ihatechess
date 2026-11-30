@@ -116,3 +116,45 @@ def test_ai_coach_needs_pro_once_sales_open(qtbot, tmp_path: Path) -> None:
     v.set_game(*hung_bishop())
     v.ask_ai.click()
     assert "Pro" in v.status.text() and "never" not in v.explanation.toPlainText()
+
+
+def test_saved_reports_can_be_reopened(qtbot, tmp_path: Path) -> None:
+    from chessvision.coach.reports import save_report
+    from chessvision.ui.coach_view import CoachView
+
+    lib = open_library(tmp_path / "l.db")
+    save_report(lib, "ihc_alpha", "pip", "Old report text", created=1790000000)
+    save_report(lib, "ihc_alpha", "wren", "Newer report text", created=1790100000)
+    v = CoachView(lib, lambda: "ihc_alpha", lambda *a: [])
+    qtbot.addWidget(v)
+    assert v.saved.count() == 2 and "Professor Wren" in v.saved.itemText(0)  # newest first
+    v.saved.setCurrentIndex(1)
+    assert v.report.toPlainText() == "Old report text"
+
+
+def test_practice_checks_the_players_move(qtbot, tmp_path: Path) -> None:
+    b = chess.Board()
+    b.push_san("e4")
+    from chessvision.analysis.move_classifier import Category
+    from chessvision.coach.moments import Moment
+
+    m = Moment(1, 1, chess.BLACK, "a6", "e5", Category.MISTAKE, "positional", "opening", 120, fen_before=b.fen())
+    facts = [GameFacts("chesscom:1", 1790000000, chess.BLACK, "loss", "B00", "blitz", 50.0, [m])]
+    v, _, _ = _view(qtbot, tmp_path, batch=lambda games, progress, cancel: facts)
+    v.analyse_games()
+    qtbot.waitUntil(lambda: v.training.count() == 1, timeout=5000)
+    v.training.setCurrentRow(0)
+    v.practise_btn.click()
+    assert v.practising is not None
+    assert v.check_move("a6") is False and "e5" in v.status.text() and v.practising is None
+    v.practise_btn.click()
+    assert v.check_move("e5") is True and "Correct" in v.status.text()
+
+
+def test_ai_button_hidden_until_an_ai_server_is_set_up(qtbot, tmp_path: Path) -> None:
+    from chessvision.ui.coach_view import CoachView
+
+    v = CoachView(open_library(tmp_path / "l.db"), lambda: "", lambda *a: [], ai=None)
+    qtbot.addWidget(v)
+    v.set_game(*hung_bishop())
+    assert v.ask_ai.isHidden()

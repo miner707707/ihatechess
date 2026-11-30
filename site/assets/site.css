@@ -33,6 +33,7 @@
 .steps-list li{display:grid;grid-template-columns:40px minmax(0,1fr);gap:12px;padding-top:14px;border-top:1px solid var(--line);}
 .steps-list li::before{counter-increment:s;content:counter(s);font:400 24px/1 var(--f-serif);color:var(--accent);}
 /* ---- Luxury pass: photos, memes, finer type (motion lives in motion.css) ---- */
+.news{border-left-color:var(--bronze);}
 :root{--bronze:#8A5A2B;}
 .cap{letter-spacing:.12em;}
 .lead,.prose p,.prose li{line-height:1.7;}

@@ -15,7 +15,7 @@ class Feature(enum.Enum):
     CHESSCOM_SYNC = "Chess.com game history sync (unofficial)"
     ALL_COACHES = "All coaches"
     LONG_TERM_INSIGHTS = "Recurring mistakes, opening report, progress over time, training"
-    AI_COACH = "AI conversations with a coach (online)"
+    AI_COACH = "AI coach conversations (online, coming later)"
 
 
 FREE = frozenset({Feature.ENGINE_ANALYSIS, Feature.PGN_IMPORT, Feature.GAME_COACH})

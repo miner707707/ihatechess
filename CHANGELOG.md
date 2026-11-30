@@ -1,11 +1,14 @@
 # Changelog
 
-## 2.0.0
+## 2.0.0: the release update
+
+- **Follow [@chesshatei on TikTok](https://www.tiktok.com/@chesshatei)** for updates.
+- **Coming in 2.1:** Premium (Pro) for a fixed price. Until then every Pro feature is free (early access).
 
 - **Chess.com games (unofficial):** sync your public game history by username (no password), saved on your PC
   and available offline; open any game for analysis. Lichess can be added later as another game source.
 - **Coach:** explains mistakes in plain words (a piece left hanging, a mate allowed or missed, material missed,
-  a positional slip) with the better move, in the voice of one of six original coaches; reports across your
+  a positional slip) with the better move, in the voice of one of twelve original coaches; reports across your
   games (recurring mistakes, weakest openings, accuracy per month) and training positions from your own games.
 - **Pro:** signed licence keys checked on your PC; Free vs Pro screen. Pro is not on sale yet, so every copy
   has the Pro features for now (early access).

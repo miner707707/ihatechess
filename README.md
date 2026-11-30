@@ -4,8 +4,12 @@
   <a href="https://miner707707.github.io/ihatechess/download/"><b>Download</b></a> &nbsp;&middot;&nbsp;
   <a href="https://miner707707.github.io/ihatechess/play/"><b>Play in browser</b></a> &nbsp;&middot;&nbsp;
   <a href="https://miner707707.github.io/ihatechess/">Website</a> &nbsp;&middot;&nbsp;
-  <a href="CREDITS.md">Credits</a>
+  <a href="CREDITS.md">Credits</a> &nbsp;&middot;&nbsp;
+  <a href="https://www.tiktok.com/@chesshatei"><b>TikTok @chesshatei</b></a>
 </p>
+
+> **Ihatechess 2.0, the release update.** Follow [@chesshatei on TikTok](https://www.tiktok.com/@chesshatei) for updates.
+> **Premium (Pro) arrives in update 2.1 for a fixed price;** until then every Pro feature is free.
 
 # Ihatechess 2.0
 
@@ -133,7 +137,8 @@ review and coach explanations for the game on the board (coaches Pip and Profess
 **Pro** ($4.99 a month or $39.99 a year) adds Chess.com sync, all coaches, reports across your games
 (recurring mistakes, openings, progress, training) and, later, AI conversations with a coach.
 
-* **Early access:** Pro is not on sale yet, so every copy has the Pro features for now (the Pro section says so).
+* **Early access:** Pro is not on sale yet: Premium arrives in update 2.1 for a fixed price. Until then every
+  copy has the Pro features (the Pro section says so).
 * A Pro licence is a signed key, checked on your PC (works offline). Paste it in the Pro section.
 * For the developer: `python tools/licence_tool.py keygen <path outside the project>` makes the signing key and
   writes the public half into `src/chessvision/pro/keys.py`; `issue` makes licence keys. Sales open when

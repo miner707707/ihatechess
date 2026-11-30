@@ -473,8 +473,9 @@ class AnalyseBoardMixin:
 
         self.coach_view = CoachView(self._library, lambda: cfg.library.chesscom_username, run_batch,
                                     cfg.coach.persona, cfg.coach.games, ent=lambda: self.ent,
-                                    ai=lambda persona, items: ask(cfg.coach.ai_url, cfg.pro.licence, persona, items))
-        self.coach_view.practise.connect(lambda fen: self._import_text(fen))
+                                    ai=(lambda persona, items: ask(cfg.coach.ai_url, cfg.pro.licence, persona, items))
+                                    if cfg.coach.ai_url else None)
+        self.coach_view.practise.connect(self._start_practice)
 
         def remember(persona_id: str) -> None:
             cfg.coach.persona = persona_id
@@ -788,8 +789,27 @@ class AnalyseBoardMixin:
     def on_board_move(self, move: chess.Move) -> None:
         if self._sync_running() or self._bot_turn():  # the bot's side is the bot's to move
             return
+        practising = getattr(self, "coach_view", None) is not None and self.coach_view.practising is not None
+        san = self.game.board.san(move) if practising and move in self.game.board.legal_moves else ""
         if self.game.play(move):
             self.refresh(animate=move)
+            if practising:
+                self.coach_view.check_move(san)
+                self._end_practice()
+
+    def _start_practice(self, fen: str) -> None:
+        """Training: put the position on the board and hide every hint (arrows, engine lines) until the answer."""
+        self._import_text(fen)
+        self._practice_restore = (self.chk_arrows.isChecked(), self.chk_auto.isChecked())
+        self.chk_arrows.setChecked(False)
+        self.chk_auto.setChecked(False)
+
+    def _end_practice(self) -> None:
+        arrows, auto = getattr(self, "_practice_restore", (None, None))
+        if arrows is not None:
+            self.chk_arrows.setChecked(arrows)
+            self.chk_auto.setChecked(auto)
+        self._practice_restore = (None, None)
 
     def play_line(self, rank: int) -> None:
         if len(self._lines) >= rank:

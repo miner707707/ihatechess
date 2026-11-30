@@ -43,9 +43,14 @@ def _phase(board: chess.Board, ply: int) -> str:
     return "endgame" if officers <= ENDGAME_PIECES else "middlegame"
 
 
-def _hung(board: chess.Board, mover: chess.Color) -> tuple[str, str] | None:
-    """The mover's most valuable piece the opponent can now win: attacked and undefended, or attacked by less."""
-    best: tuple[int, chess.Square] | None = None
+def _hung(board: chess.Board, mover: chess.Color, move: chess.Move, captured: int | None, reply_san: str
+          ) -> tuple[str, str] | None:
+    """The mover's piece the opponent can now win: attacked and undefended, or attacked by something cheaper.
+
+    Confirmed by the engine when its best reply is known (``reply_san`` must capture that piece), and never
+    reported for an even trade (the move itself captured something worth at least as much on that square).
+    """
+    loose: dict[chess.Square, int] = {}
     for sq, piece in board.piece_map().items():
         if piece.color != mover or piece.piece_type == chess.KING:
             continue
@@ -54,11 +59,21 @@ def _hung(board: chess.Board, mover: chess.Color) -> tuple[str, str] | None:
             continue
         cheapest = min(VALUE[board.piece_type_at(a)] for a in attackers)  # type: ignore[index]
         if not board.attackers(mover, sq) or cheapest < VALUE[piece.piece_type]:
-            if best is None or VALUE[piece.piece_type] > best[0]:
-                best = (VALUE[piece.piece_type], sq)
-    if best is None:
+            if not (sq == move.to_square and captured is not None and VALUE[captured] >= VALUE[piece.piece_type]):
+                loose[sq] = VALUE[piece.piece_type]
+    if reply_san:
+        try:
+            reply = board.parse_san(reply_san)
+        except ValueError:
+            return None
+        target = reply.to_square if board.is_capture(reply) else None
+        if target not in loose:
+            return None  # the engine would not take it: something else was wrong with the move
+    elif loose:
+        target = max(loose, key=loose.__getitem__)
+    else:
         return None
-    return chess.piece_name(board.piece_type_at(best[1])), chess.square_name(best[1])  # type: ignore[arg-type]
+    return chess.piece_name(board.piece_type_at(target)), chess.square_name(target)  # type: ignore[arg-type]
 
 
 def _wins_material(board: chess.Board, move: chess.Move) -> bool:
@@ -82,9 +97,10 @@ def find_moments(board: chess.Board, rows: list[MoveRow], only: chess.Color | No
     """Mistakes in the game played on ``board`` (its move stack), in order. ``only``: one side's mistakes."""
     replay = board.root()
     moments = []
-    for row, move in zip(rows, board.move_stack):
+    for i, (row, move) in enumerate(zip(rows, board.move_stack)):
         before_fen = replay.fen()
         san_board = replay.copy()
+        captured = chess.PAWN if replay.is_en_passant(move) else replay.piece_type_at(move.to_square)
         replay.push(move)
         if row.category not in MISTAKES or (only is not None and row.mover != only):
             continue
@@ -94,7 +110,8 @@ def find_moments(board: chess.Board, rows: list[MoveRow], only: chess.Color | No
             kind = "allowed_mate"
         elif mate_before is not None and mate_before > 0 and not (mate_after is not None and mate_after > 0):
             kind = "missed_mate"
-        elif (h := _hung(replay, row.mover)) is not None:
+        elif (h := _hung(replay, row.mover, move, captured,
+                         rows[i + 1].best_san if i + 1 < len(rows) else "")) is not None:
             kind, (piece, square) = "hung_piece", h
         elif _wins_material(san_board, san_board.parse_san(row.best_san)):
             kind = "missed_material"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import calendar
+import http.client
 import json
 import re
 import urllib.error
@@ -51,7 +52,7 @@ class ChessCom:
             headers["If-None-Match"] = etag
         try:
             status, resp_headers, body = self._fetch(url, headers)
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException, ValueError) as exc:
             raise SourceError("offline", f"Can't reach Chess.com ({exc}). Your saved games are still here.") from exc
         if status in (404, 410):
             raise SourceError("not_found", "Chess.com has no player with that username.")
@@ -101,7 +102,10 @@ class ChessCom:
             return MonthResult([], etag, True, 0)
         games, skipped = [], 0
         for item in self._json(body).get("games") or []:
-            g = parse_game(item, user) if isinstance(item, dict) else None
+            try:
+                g = parse_game(item, user) if isinstance(item, dict) else None
+            except (AttributeError, TypeError, ValueError, KeyError):
+                g = None  # an entry we can't read: skip it and count it, never stop the import
             if g is None:
                 skipped += 1
             else:
