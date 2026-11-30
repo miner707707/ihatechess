@@ -32,7 +32,8 @@ RESOURCE_ATTRS = {("script", "src"), ("img", "src"), ("source", "src"), ("iframe
 RESOURCE_RELS = {"stylesheet", "icon", "preload", "modulepreload", "manifest", "preconnect", "dns-prefetch"}
 CSS_URL = re.compile(r"url\(\s*['\"]?([^'\")]+)['\"]?\s*\)|@import\s+['\"]([^'\"]+)['\"]")
 # Made by .github/workflows/pages.yml just before publishing (not in git): keep the two lists in step.
-BUILT_ON_DEPLOY = {"download/Ihatechess.exe", "download/Ihatechess-1.0-windows.zip", "download/Ihatechess-1.0-mobile.zip"}
+BUILT_ON_DEPLOY = {"download/Ihatechess-Setup.exe", "download/Ihatechess.exe", "download/Ihatechess-windows.zip",
+                   "download/Ihatechess-mobile.zip", "download/SHA256SUMS.txt", "download/version.json"}
 
 
 class Page(HTMLParser):

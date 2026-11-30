@@ -95,6 +95,10 @@ def run(debug: bool = False, cfg_path: Path | None = None, splash: bool = True) 
         pump_until(app, lambda: done["v"], timeout=3)
 
     win.show()
+    from chessvision.config import default_data_dir
+    from chessvision.ui import app_services
+
+    win._services = app_services.start(win, default_data_dir() / "crash-reports", cfg.ui.check_updates)
     if not cfg.fair_play_acknowledged and show_fair_play(win):
         cfg.fair_play_acknowledged = True
         win.save()

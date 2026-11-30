@@ -7,7 +7,7 @@
   <a href="CREDITS.md">Credits</a>
 </p>
 
-# Ihatechess 1.0
+# Ihatechess 2.0
 
 A desktop chess analysis app (plus a mobile web version). Play or paste a game on its board and Stockfish
 calculates as you go. It shows the top 3 moves as arrows, an evaluation bar,
@@ -158,6 +158,18 @@ Pictures in `gallery/` belong to their photographers and artists; they are
 kept out of git on purpose.
 
 ![Loading screen without pictures](docs/loading_screen.png)
+
+## Windows installer, updates and crash reports
+
+* **Install:** `Ihatechess-Setup.exe` from the [Download page](https://miner707707.github.io/ihatechess/download/)
+  installs for your user only (no admin rights), adds Ihatechess to the Start Menu and, if you keep the box
+  ticked, the desktop. Uninstall it in Settings → Apps. Your settings, games and reports stay in your user folder.
+* **Updates (online):** when Ihatechess starts it asks the website whether a newer version exists. If so it
+  offers to download it, checks the download's SHA-256 against the published one and only then runs the
+  installer. Turn it off with `"ui": {"check_updates": false}` in `config.json`.
+* **Crash reports:** if something goes wrong while the app runs, it shows a message and saves the details in
+  `crash-reports` in the data folder, instead of closing.
+* The installer is built by the Website workflow (`installer/Ihatechess.iss`, Inno Setup) from every commit.
 
 ## Windows .exe
 

@@ -1,7 +1,9 @@
 # Deploy the website (the site/ folder: pages as-is, no build step) to GitHub Pages on every push to main.
 # The Download page's files are made here from the same commit, so its buttons never 404:
-# Ihatechess.exe (PyInstaller on Windows) and the two 1.0 zips (git archive). Keep their names in step with
+# Ihatechess.exe (PyInstaller on Windows, start-up smoke test), Ihatechess-Setup.exe (Inno Setup), the two zips
+# (git archive), SHA256SUMS.txt and version.json (the app's update check reads it). Keep the names in step with
 # BUILT_ON_DEPLOY in tools/check.py. Free for public repositories. Settings -> Pages -> Source: "GitHub Actions".
+# "Release update": run this workflow by hand with "release" ticked to also publish a GitHub release.
 name: Website
 
 on:
@@ -10,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       release:
-        description: "Also publish GitHub release v1.0.0 with the .exe and both zips"
+        description: "Release update: also publish a GitHub release (tag v<version>) with the installer, .exe and zips"
         type: boolean
         default: false
 
@@ -45,10 +47,20 @@ jobs:
           if ($p.HasExited) { throw "Ihatechess.exe exited with code $($p.ExitCode)" }
           Stop-Process -Id $p.Id -Force
           "{0:N0} MB" -f ((Get-Item dist\Ihatechess.exe).Length / 1MB)
+      - name: Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $v = python -c "import sys; sys.path.insert(0, 'src'); from chessvision.appinfo import __version__; print(__version__)"
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Q "/DAppVersion=$v" installer\Ihatechess.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
       - uses: actions/upload-artifact@v4
         with:
           name: exe
-          path: dist/Ihatechess.exe
+          path: |
+            dist/Ihatechess.exe
+            dist/Ihatechess-Setup.exe
           if-no-files-found: error
           retention-days: 1
 
@@ -68,21 +80,28 @@ jobs:
         with:
           name: exe
           path: site/download
-      - name: Zips
+      - name: Zips, checksums, version.json
         run: |
-          git archive --format=zip --prefix=Ihatechess-1.0/ -o site/download/Ihatechess-1.0-windows.zip HEAD
-          git archive --format=zip --prefix=Ihatechess-mobile/ -o site/download/Ihatechess-1.0-mobile.zip HEAD:site/play
-          ls -l site/download
+          git archive --format=zip --prefix=Ihatechess/ -o site/download/Ihatechess-windows.zip HEAD
+          git archive --format=zip --prefix=Ihatechess-mobile/ -o site/download/Ihatechess-mobile.zip HEAD:site/play
+          cd site/download
+          sha256sum Ihatechess-Setup.exe Ihatechess.exe Ihatechess-windows.zip Ihatechess-mobile.zip > SHA256SUMS.txt
+          V=$(python3 -c "import sys; sys.path.insert(0, '../../src'); from chessvision.appinfo import __version__; print(__version__)")
+          S=$(sha256sum Ihatechess-Setup.exe | cut -d' ' -f1)
+          printf '{"version": "%s", "installer": "Ihatechess-Setup.exe", "sha256": "%s"}\n' "$V" "$S" > version.json
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+          ls -l . && cat version.json
       - run: python3 tools/check.py site
-      - name: GitHub release (only when started by hand with "release" ticked)
+      - name: Release update (only when started by hand with "release" ticked)
         if: inputs.release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >
-          gh release create v1.0.0 site/download/Ihatechess.exe site/download/Ihatechess-1.0-windows.zip
-          site/download/Ihatechess-1.0-mobile.zip --target "$GITHUB_SHA" --title "Ihatechess 1.0.0"
-          --notes "Windows: Ihatechess.exe (no Python needed). Windows, macOS, Linux: the windows zip
-          (double-click Start Ihatechess). Browser: https://miner707707.github.io/ihatechess/play/"
+        run: |
+          awk "/^## ${VERSION}/{f=1;next} /^## /{f=0} f" CHANGELOG.md > notes.md
+          printf '\nWindows: Ihatechess-Setup.exe (installer) or Ihatechess.exe (no install). Browser: https://miner707707.github.io/ihatechess/play/\n' >> notes.md
+          cd site/download
+          gh release create "v${VERSION}" Ihatechess-Setup.exe Ihatechess.exe Ihatechess-windows.zip Ihatechess-mobile.zip \
+            SHA256SUMS.txt --target "$GITHUB_SHA" --title "Ihatechess ${VERSION}" --notes-file ../../notes.md
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

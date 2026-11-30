@@ -1,4 +1,4 @@
-# Runtime (pinned: the versions Ihatechess 1.0 was built and tested with)
+# Runtime (pinned: the versions Ihatechess 2.0 was built and tested with)
 PyQt6==6.12.1
 PyQt6-Qt6==6.12.1
 mss==10.2.0

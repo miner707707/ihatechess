@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "chessvision"
-version = "1.0.0"
+version = "2.0.0"
 description = "Screen-based chessboard recognition, Stockfish analysis overlay and post-game review"
 readme = "README.md"
 license = "GPL-3.0-or-later"

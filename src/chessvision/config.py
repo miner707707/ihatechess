@@ -143,6 +143,7 @@ class UiConfig:
     board_theme: str = "green"  # green | blue | brown | slate
     show_coordinates: bool = True
     reduce_motion: bool = False  # no slides, short fades; the system's reduce-motion setting also counts
+    check_updates: bool = True  # online: ask the website once per start whether a newer version exists
 
 
 @dataclass

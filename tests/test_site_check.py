@@ -42,8 +42,8 @@ def test_clean_site_has_no_problems(tmp_path: Path) -> None:
 def test_downloads_built_on_deploy_are_not_missing(tmp_path: Path) -> None:
     # The Pages workflow builds these three into download/ just before publishing; they are not in git.
     site = _site(tmp_path, {
-        "download/index.html": ("", '<a href="Ihatechess.exe">exe</a><a href="Ihatechess-1.0-windows.zip">zip</a>'
-                                    '<a href="Ihatechess-1.0-mobile.zip">offline</a>'
+        "download/index.html": ("", '<a href="Ihatechess-Setup.exe">setup</a><a href="Ihatechess.exe">exe</a>'
+                                    '<a href="Ihatechess-windows.zip">zip</a><a href="Ihatechess-mobile.zip">offline</a>'
                                     '<a href="Ihatechess-0.9-windows.zip">old</a>'),
         "404.html": ('<meta name="robots" content="noindex">', ""),
     })

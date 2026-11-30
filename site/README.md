@@ -73,8 +73,9 @@ Both exit with status 1 if anything fails.
 
 The Download page links to three files that the **Website** workflow builds from the same commit and
 publishes in `download/` (they are not in git): `Ihatechess.exe` (PyInstaller on a Windows runner, then a
-start-up smoke test), `Ihatechess-1.0-windows.zip` (the whole project, `git archive`) and
-`Ihatechess-1.0-mobile.zip` (the play page, for offline use). To rename one, change it in
+start-up smoke test), `Ihatechess-Setup.exe` (Inno Setup installer, `installer/Ihatechess.iss`), `Ihatechess-windows.zip` (the whole
+project, `git archive`), `Ihatechess-mobile.zip` (the play page, for offline use), plus `SHA256SUMS.txt` and
+`version.json` (read by the app's update check). To rename one, change it in
 `download/index.html`, `.github/workflows/pages.yml` and `BUILT_ON_DEPLOY` in `tools/check.py`.
 `python tools/browser_test.py --url https://miner707707.github.io/ihatechess/` checks that each one downloads.
 A GitHub release is optional; on Windows, `build.bat` still builds the same `Ihatechess.exe` locally.

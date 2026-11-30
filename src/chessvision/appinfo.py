@@ -8,7 +8,7 @@ from pathlib import Path
 APP_NAME = "Ihatechess"
 APP_ID = "chessvision"  # used for config/data directories; keep stable across renames
 APP_AUTHOR = "ChessVision"  # folder name on Windows; keep stable
-__version__ = "1.0.0"
+__version__ = "2.0.0"
 
 FAIR_PLAY_NOTICE = (
     "Fair play: this tool shows engine moves in real time. Using engine assistance "

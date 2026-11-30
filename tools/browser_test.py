@@ -246,7 +246,7 @@ def test_downloads(run: Run, browser, base: str) -> None:
     page = ctx.new_page()
     page.goto(urljoin(base, "download/"))
     hrefs = page.evaluate("() => [...document.querySelectorAll('a[download]')].map((a) => a.href)")
-    run.check(len(hrefs) == 3, f"download: expected 3 download links, found {len(hrefs)}")
+    run.check(len(hrefs) == 4, f"download: expected 4 download links, found {len(hrefs)}")
     for href in hrefs:
         r = ctx.request.head(href)
         kind = r.headers.get("content-type", "")

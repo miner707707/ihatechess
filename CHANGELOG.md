@@ -1,6 +1,18 @@
 # Changelog
 
-## Unreleased
+## 2.0.0
+
+- **Chess.com games (unofficial):** sync your public game history by username (no password), saved on your PC
+  and available offline; open any game for analysis. Lichess can be added later as another game source.
+- **Coach:** explains mistakes in plain words (a piece left hanging, a mate allowed or missed, material missed,
+  a positional slip) with the better move, in the voice of one of six original coaches; reports across your
+  games (recurring mistakes, weakest openings, accuracy per month) and training positions from your own games.
+- **Pro:** signed licence keys checked on your PC; Free vs Pro screen. Pro is not on sale yet, so every copy
+  has the Pro features for now (early access).
+- **Desktop app:** Windows installer (Start Menu, desktop shortcut, clean uninstall), update check with a
+  SHA-256-verified installer, crash reports instead of sudden exits.
+
+### Earlier in 2.0 development
 
 - Website: the Download buttons now give real files (`Ihatechess.exe` and both 1.0 zips), built from each commit
   by the Website workflow; no GitHub release needed. The live check (`tools/browser_test.py --url`) tests them.
