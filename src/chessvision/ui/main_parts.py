@@ -103,7 +103,7 @@ class AnalyseBoardMixin:
         hl.addStretch(1)
         self.nav_group = QButtonGroup(self)
         self.nav_buttons = []
-        for i, name in enumerate(("Analyse", "Review", "Screen sync")):
+        for i, name in enumerate(("Analyse", "Review", "Screen sync", "Games")):
             b = _button(name, lambda _=False, k=i: self.set_page(k), name="nav", checkable=True)
             self.nav_group.addButton(b)
             self.nav_buttons.append(b)
@@ -178,6 +178,7 @@ class AnalyseBoardMixin:
         self.pages.addWidget(_scroll(self._page_analyse()))
         self.pages.addWidget(_scroll(self._page_review()))
         self.pages.addWidget(_scroll(self._page_sync()))
+        self.pages.addWidget(self._page_games())
         self.side_panel = QWidget()
         sp = QVBoxLayout(self.side_panel)
         sp.setContentsMargins(SPACE(3), SPACE(2), SPACE(3), SPACE(2))
@@ -422,6 +423,28 @@ class AnalyseBoardMixin:
         note.setWordWrap(True)
         lay.addWidget(note)
         return page
+
+    def _page_games(self) -> QWidget:
+        from chessvision.config import library_path_for, save_config
+        from chessvision.library.store import LibraryError, open_library
+        from chessvision.sources.chesscom import ChessCom
+        from chessvision.ui.library_view import LibraryView
+
+        try:
+            library = open_library(library_path_for(self.cfg))
+        except LibraryError:
+            log.exception("game library unavailable")
+            library = None
+        lc = self.cfg.library
+        self.games_view = LibraryView(library, ChessCom(timeout=lc.timeout_s), lc.chesscom_username, lc.page_size)
+        self.games_view.open_game.connect(lambda pgn: self._import_text(pgn, review_after=True))
+
+        def remember(name: str) -> None:
+            if lc.chesscom_username != name:
+                lc.chesscom_username = name
+                save_config(self.cfg, getattr(self, "cfg_path", None))
+        self.games_view.username_changed.connect(remember)
+        return self.games_view
 
     def _page_sync(self) -> QWidget:
         page = QWidget()
