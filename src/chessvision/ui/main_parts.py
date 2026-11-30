@@ -456,6 +456,7 @@ class AnalyseBoardMixin:
 
     def _page_coach(self) -> QWidget:
         from chessvision.analysis.review import engine_analyser
+        from chessvision.coach.ai import ask
         from chessvision.coach.batch import analyse_games
         from chessvision.config import save_config
         from chessvision.engine.discovery import find_stockfish
@@ -471,7 +472,8 @@ class AnalyseBoardMixin:
                 return analyse_games(self._library, games, an, cfg.analysis, progress, cancel, ent=self.ent)
 
         self.coach_view = CoachView(self._library, lambda: cfg.library.chesscom_username, run_batch,
-                                    cfg.coach.persona, cfg.coach.games, ent=lambda: self.ent)
+                                    cfg.coach.persona, cfg.coach.games, ent=lambda: self.ent,
+                                    ai=lambda persona, items: ask(cfg.coach.ai_url, cfg.pro.licence, persona, items))
         self.coach_view.practise.connect(lambda fen: self._import_text(fen))
 
         def remember(persona_id: str) -> None:

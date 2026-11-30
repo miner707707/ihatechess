@@ -87,3 +87,32 @@ def test_no_games_yet_says_what_to_do(qtbot, tmp_path: Path) -> None:
     qtbot.addWidget(v)
     v.analyse_games()
     assert "Games" in v.status.text()
+
+
+def test_ai_coach_button_adds_an_answer(qtbot, tmp_path: Path) -> None:
+    from chessvision.ui.coach_view import CoachView
+
+    asked: list[tuple[str, list[str]]] = []
+
+    def ai(persona: str, facts: list[str]) -> str:
+        asked.append((persona, facts))
+        return "Count the defenders before you move a piece forward."
+
+    v = CoachView(open_library(tmp_path / "l.db"), lambda: "", lambda *a: [], ai=ai)
+    qtbot.addWidget(v)
+    v.set_game(*hung_bishop())
+    v.ask_ai.click()
+    qtbot.waitUntil(lambda: "Count the defenders" in v.explanation.toPlainText(), timeout=3000)
+    assert asked[0][0] == "pip" and "Ba6" in asked[0][1][0]
+
+
+def test_ai_coach_needs_pro_once_sales_open(qtbot, tmp_path: Path) -> None:
+    from chessvision.pro.entitlement import Entitlements
+    from chessvision.ui.coach_view import CoachView
+
+    v = CoachView(open_library(tmp_path / "l.db"), lambda: "", lambda *a: [], ai=lambda p, f: "never",
+                  ent=lambda: Entitlements(None, sales_open=True))
+    qtbot.addWidget(v)
+    v.set_game(*hung_bishop())
+    v.ask_ai.click()
+    assert "Pro" in v.status.text() and "never" not in v.explanation.toPlainText()

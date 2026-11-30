@@ -30,3 +30,7 @@ dist/
 
 # Pro licence private keys: never commit
 *.pem
+
+# backend (Cloudflare Worker) dependencies
+backend/node_modules/
+backend/.wrangler/

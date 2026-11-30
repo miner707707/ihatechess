@@ -159,6 +159,7 @@ class CoachConfig:
     persona: str = "pip"  # id from coach/personas.py
     games: int = 20  # how many recent games "Analyse my recent games" looks at
     batch_depth: int = 10  # engine depth per move for that batch (the full review uses engine.review_depth)
+    ai_url: str = ""  # Ihatechess backend for the AI coach (online, Pro); empty = AI coach off
 
 
 @dataclass

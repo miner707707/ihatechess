@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import (
 from chessvision.analysis.review import GameReview
 from chessvision.coach.insights import GameFacts, profile
 from chessvision.coach.moments import find_moments
-from chessvision.coach.narrator import explain, prioritise
+from chessvision.coach.narrator import explain, facts, prioritise
 from chessvision.coach.personas import PERSONAS, Persona
 from chessvision.coach.reports import build_report, save_report
 from chessvision.coach.training import Exercise, plan
@@ -56,6 +56,7 @@ class TrendChart(QWidget):
 class _Signals(QObject):
     progress = pyqtSignal(int, int)
     done = pyqtSignal(object)
+    ai_done = pyqtSignal(object)
 
 
 class CoachView(QWidget):
@@ -65,8 +66,9 @@ class CoachView(QWidget):
 
     def __init__(self, library: Library | None, username: Callable[[], str], run_batch: Batch,
                  persona_id: str = "pip", games: int = 20, ent: Callable[[], Entitlements] | None = None,
-                 parent: QWidget | None = None) -> None:
+                 ai: Callable[[str, list[str]], str] | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.ai = ai
         self.ent = ent or (lambda: Entitlements(None, sales_open=False))
         self.library, self.username, self.run_batch = library, username, run_batch
         self._game: tuple[chess.Board, GameReview] | None = None
@@ -75,6 +77,7 @@ class CoachView(QWidget):
         self._sig = _Signals()
         self._sig.progress.connect(lambda d, t: self.status.setText(f"Analysing your games… {d} of {t}"))
         self._sig.done.connect(self._on_batch)
+        self._sig.ai_done.connect(self._on_ai)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, SPACE(1), 0)
         lay.setSpacing(SPACE(1.5))
@@ -92,6 +95,11 @@ class CoachView(QWidget):
         self.explanation.setReadOnly(True)
         self.explanation.setPlaceholderText("Review a game (Review section), and the coach explains its mistakes here.")
         lay.addWidget(self.explanation, 1)
+        self.ask_ai = QPushButton("Ask the AI coach (online)")
+        self.ask_ai.setToolTip("Sends only the mistakes found above and the coach's name to the Ihatechess server.")
+        self.ask_ai.clicked.connect(self._ask_ai)
+        self.ask_ai.setEnabled(False)
+        lay.addWidget(self.ask_ai)
         row = QHBoxLayout()
         self.games_count = QSpinBox()
         self.games_count.setRange(1, 500)
@@ -143,12 +151,40 @@ class CoachView(QWidget):
         if self._game is None:
             return
         moments = prioritise(find_moments(self._game[0], self._game[1].rows), self.persona)
+        self._moments = moments[:SHOWN_MOMENTS]
+        self.ask_ai.setEnabled(bool(moments) and self.ai is not None)
         if not moments:
             self.explanation.setPlainText(f"{self.persona.name}: no real mistakes in this game. Well played!")
             return
         parts = [f"{'White' if m.mover == chess.WHITE else 'Black'}: {explain(m, self.persona)}"
                  for m in moments[:SHOWN_MOMENTS]]
         self.explanation.setPlainText(f"Coach {self.persona.name}\n\n" + "\n\n".join(parts))
+
+    def _ask_ai(self) -> None:
+        if not self.ent().allows(Feature.AI_COACH):
+            self.status.setText("The AI coach is part of Ihatechess Pro (see the Pro section).")
+            return
+        if self.ai is None or not getattr(self, "_moments", None):
+            return
+        self.ask_ai.setEnabled(False)
+        self.status.setText(f"Asking {self.persona.name}…")
+        ai, persona, sig = self.ai, self.persona.id, self._sig
+        items = [facts(m) for m in self._moments]
+
+        def work() -> None:
+            try:
+                sig.ai_done.emit(ai(persona, items))
+            except Exception as exc:  # noqa: BLE001 - shown in the status line
+                sig.ai_done.emit(exc)
+        threading.Thread(target=work, daemon=True, name="ai-coach").start()
+
+    def _on_ai(self, result: object) -> None:
+        self.ask_ai.setEnabled(True)
+        if isinstance(result, Exception):
+            self.status.setText(str(result))
+            return
+        self.status.setText("")
+        self.explanation.appendPlainText(f"\n{self.persona.name} (AI coach):\n{result}")
 
     # ---------------------------------------------------------------- your games
     def analyse_games(self) -> None:

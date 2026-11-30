@@ -107,3 +107,30 @@ def test_licence_tool_keygen_then_issue(tmp_path) -> None:  # type: ignore[no-un
     hexkey = re.search(r'PUBLIC_KEY = bytes\.fromhex\("([0-9a-f]{64})"\)', (proj / "src/chessvision/pro/keys.py").read_text())
     lic = verify(token, bytes.fromhex(hexkey.group(1)), time.time())
     assert lic is not None and lic.id == "lic_42"
+
+
+def test_backend_licence_verifies_in_the_app() -> None:
+    """A licence issued by the backend (backend/src/licence.js) is accepted by the app's check."""
+    import json as _json
+    import shutil
+    import subprocess
+    import time
+    from pathlib import Path
+
+    if shutil.which("node") is None:
+        pytest.skip("node not installed")
+    backend = Path(__file__).resolve().parents[1] / "backend"
+    script = """
+import { issue, importKeys } from "./src/licence.js";
+const kp = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+const env = { LICENCE_PRIVATE_KEY: Buffer.from(await crypto.subtle.exportKey("pkcs8", kp.privateKey)).toString("base64"),
+              LICENCE_PUBLIC_KEY: Buffer.from(await crypto.subtle.exportKey("raw", kp.publicKey)).toString("hex") };
+const keys = await importKeys(env);
+const now = Math.floor(Date.now() / 1000);
+console.log(JSON.stringify({ pub: env.LICENCE_PUBLIC_KEY, token: await issue(keys.privateKey, "sub_x", "pro", now + 3600, now) }));
+"""
+    out = subprocess.run(["node", "--input-type=module", "-e", script], cwd=backend, capture_output=True, text=True,
+                         check=True).stdout
+    data = _json.loads(out)
+    lic = verify(data["token"], bytes.fromhex(data["pub"]), time.time())
+    assert lic is not None and (lic.id, lic.plan) == ("sub_x", "pro")

@@ -1,0 +1,8 @@
+{
+  "name": "ihatechess-backend",
+  "private": true,
+  "type": "module",
+  "description": "Ihatechess Pro backend (Cloudflare Worker): licence check, AI coach proxy, Paddle webhook. Not deployed until the owner sets it up.",
+  "scripts": { "test": "node --test test/*.test.js", "deploy": "wrangler deploy" },
+  "dependencies": { "@anthropic-ai/sdk": "1.14.0" }
+}

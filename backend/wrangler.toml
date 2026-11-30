@@ -1,0 +1,14 @@
+# Cloudflare Worker for Ihatechess Pro (see README.md). Secrets are NOT in this file: set them with
+#   npx wrangler secret put ANTHROPIC_API_KEY | LICENCE_PRIVATE_KEY | PADDLE_WEBHOOK_SECRET
+name = "ihatechess-backend"
+main = "src/worker.js"
+compatibility_date = "2026-11-01"
+
+[vars]
+MODEL = "claude-opus-5-5"      # the model the AI coach uses (cost per reply: see docs/2.0/business-and-launch.md)
+MONTHLY_CAP = "40"             # AI coach replies per Pro licence per month
+LICENCE_PUBLIC_KEY = ""        # the same hex key as PUBLIC_KEY in src/chessvision/pro/keys.py
+
+[[kv_namespaces]]
+binding = "KV"
+id = ""                        # from: npx wrangler kv namespace create ihatechess
