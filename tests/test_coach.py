@@ -44,7 +44,10 @@ REAL_PLAYERS = ["levy", "rozman", "gotham", "magnus", "carlsen", "hikaru", "naka
 def test_twelve_original_coaches_six_polished() -> None:
     from chessvision.coach.personas import PERSONAS
 
-    assert len(PERSONAS) == 12 and sum(p.polished for p in PERSONAS) == 6
+    assert len(PERSONAS) == 12 and all(p.polished for p in PERSONAS)
+    kinds = {"hung_piece", "allowed_mate", "missed_mate", "missed_material", "positional", "default"}
+    assert all(kinds <= set(p.tips) for p in PERSONAS), "every coach has its own advice for every kind of mistake"
+    assert len({p.tips["hung_piece"] for p in PERSONAS}) == 12
     assert len({p.id for p in PERSONAS}) == len({p.name for p in PERSONAS}) == len({p.colour for p in PERSONAS}) == 12
     text = " ".join(f"{p.name} {p.focus_text} {' '.join(p.openers)} {' '.join(p.tips.values())}" for p in PERSONAS).lower()
     assert not [n for n in REAL_PLAYERS if re.search(rf"\b{n}\b", text)]

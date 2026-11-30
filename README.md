@@ -117,7 +117,9 @@ the coach says *why* each one hurts (a piece left hanging, a mate allowed or mis
 positional slip) and what to play instead, in its own voice.
 
 * **Coaches:** Pip (beginners), Professor Wren (detailed teaching), Ida Storm (attack), Atlas (strategy),
-  Sol Marín (endgames), Blitz Kade (tactics). All are original characters; six more arrive in a later update.
+  Sol Marín (endgames), Blitz Kade (tactics), Maestro Vale (piece quality), Nora Bright (fundamentals),
+  Quinn (precision), Lian (prophylaxis), Jo Spark (dynamic play) and Mira Calc (calculation). All are
+  original characters. Free includes Pip and Professor Wren; the others are part of Pro.
 * **The game on the board:** review a game (Review section); the coach explains its biggest mistakes.
 * **Your games:** after syncing (Games section), *Analyse my recent games* finds your recurring mistakes, your
   weakest openings and your accuracy per month, writes a report (saved, available offline) and builds training

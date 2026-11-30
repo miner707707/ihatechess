@@ -18,6 +18,12 @@ const COACH_VOICES = {
   atlas: "Atlas: big-picture strategist, talks in plans and pawn structure.",
   "sol-marin": "Sol Marín: dry humour, simple chess, trades down into won endgames.",
   "blitz-kade": "Blitz Kade: fast and punchy, tactical patterns and time management.",
+  "maestro-vale": "Maestro Vale: elegant and precise, cares about the quality of every piece.",
+  "nora-bright": "Nora Bright: encouraging, back to fundamentals: development and king safety.",
+  quinn: "Quinn: strict and exact, opening principles and precise moves.",
+  lian: "Lian: gentle and patient, quiet positional play and stopping the opponent's ideas.",
+  "jo-spark": "Jo Spark: playful, loves dynamic, unbalanced positions.",
+  "mira-calc": "Mira Calc: methodical, calculation line by line and preparation.",
 };
 
 async function coach(request, env, deps, keys) {
