@@ -97,6 +97,19 @@ It is written to `assets/brand/`, which the app prefers over the built-in logo.
   each move in the list and on the board, and a move-by-move table.
 * On narrow windows the right column becomes a drawer behind **☰**.
 
+## Chess.com games (unofficial)
+
+**Games** (the fourth section) downloads your **public** Chess.com games through Chess.com's public API.
+Type your username and click **Sync**: no password, no login, and Ihatechess never asks for one.
+Ihatechess is not affiliated with or endorsed by Chess.com.
+
+* Only finished games are fetched (the public archives contain no games in progress), so fair play is unchanged.
+* Games are saved on your PC in `library.sqlite3` in the Ihatechess data folder
+  (Windows: `%LOCALAPPDATA%\ChessVision\chessvision\`), so they stay available **offline**. Delete that file to remove them.
+* Syncing again fetches only the current month (finished months never change).
+* Select a game and click **Analyse this game** (or double-click it): it opens on the board and the review starts.
+* Chess960 and other variants are skipped. If Chess.com is unreachable, the status line says so and your saved games stay.
+
 ## Loading screens and your pictures
 
 While the app starts, and while a game is being analysed, an animated loading
