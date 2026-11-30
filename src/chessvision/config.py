@@ -146,6 +146,14 @@ class UiConfig:
 
 
 @dataclass
+class LibraryConfig:
+    path: str = ""  # empty = <user data dir>/library.sqlite3
+    chesscom_username: str = ""  # public Chess.com username to sync (no password, ever)
+    timeout_s: float = 20.0  # per request to an online game source
+    page_size: int = 200  # games per page in the Library list
+
+
+@dataclass
 class AppConfig:
     capture: CaptureConfig = field(default_factory=CaptureConfig)
     board: BoardConfig = field(default_factory=BoardConfig)
@@ -154,6 +162,7 @@ class AppConfig:
     overlay: OverlayConfig = field(default_factory=OverlayConfig)
     analysis: AnalysisConfig = field(default_factory=AnalysisConfig)
     ui: UiConfig = field(default_factory=UiConfig)
+    library: LibraryConfig = field(default_factory=LibraryConfig)
     debug: bool = False
     fair_play_acknowledged: bool = False
 
@@ -196,6 +205,10 @@ def default_data_dir() -> Path:
 
 def default_config_path() -> Path:
     return default_config_dir() / "config.json"
+
+
+def library_path_for(cfg: AppConfig) -> Path:
+    return Path(cfg.library.path) if cfg.library.path else default_data_dir() / "library.sqlite3"
 
 
 def data_dir_for(cfg: AppConfig) -> Path:

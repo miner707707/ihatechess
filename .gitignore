@@ -26,3 +26,4 @@ dist/
 .buildenv/
 /Ihatechess.exe
 .worktrees/
+.superpowers/
