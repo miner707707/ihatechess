@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import chess
 import chess.engine
 from chess.engine import Cp, Mate
@@ -62,3 +64,52 @@ def test_good_moves_are_not_moments() -> None:
     board, review = hung_bishop()
     assert all(m.san == "Ba6" for m in find_moments(board, review.rows))
     assert find_moments(board, review.rows, only=chess.BLACK) == []
+
+
+REAL_PLAYERS = ["levy", "rozman", "gotham", "magnus", "carlsen", "hikaru", "nakamura", "naroditsky", "danya",
+                "cramling", "polgar", "polgár", "kasparov", "capablanca", "fischer", "ding", "liren", "firouzja",
+                "alireza", "caruana", "fabiano"]
+
+
+def test_twelve_original_coaches_six_polished() -> None:
+    from chessvision.coach.personas import PERSONAS
+
+    assert len(PERSONAS) == 12 and sum(p.polished for p in PERSONAS) == 6
+    assert len({p.id for p in PERSONAS}) == len({p.name for p in PERSONAS}) == len({p.colour for p in PERSONAS}) == 12
+    text = " ".join(f"{p.name} {p.focus_text} {' '.join(p.openers)} {' '.join(p.tips.values())}" for p in PERSONAS).lower()
+    assert not [n for n in REAL_PLAYERS if re.search(rf"\b{n}\b", text)]
+
+
+def test_explanation_names_the_move_the_better_move_and_the_reason() -> None:
+    from chessvision.coach.moments import find_moments
+    from chessvision.coach.narrator import explain
+    from chessvision.coach.personas import PERSONAS
+
+    board, review = hung_bishop()
+    [m] = find_moments(board, review.rows)
+    for p in PERSONAS:
+        text = explain(m, p)
+        assert "Ba6" in text and "Nf3" in text and "bishop" in text and "a6" in text, p.name
+
+
+def test_coaches_sound_different_but_stay_consistent() -> None:
+    from chessvision.coach.moments import find_moments
+    from chessvision.coach.narrator import explain
+    from chessvision.coach.personas import PERSONAS
+
+    board, review = hung_bishop()
+    [m] = find_moments(board, review.rows)
+    polished = [p for p in PERSONAS if p.polished]
+    assert len({explain(m, p) for p in polished}) == len(polished)
+    assert all(explain(m, p) == explain(m, p) for p in polished)
+
+
+def test_each_coach_puts_its_own_focus_first() -> None:
+    from chessvision.coach.moments import find_moments
+    from chessvision.coach.narrator import prioritise
+    from chessvision.coach.personas import by_id
+
+    board, review = fools_mate_missed()
+    moments = find_moments(board, review.rows)
+    assert prioritise(moments, by_id("ida-storm"))[0].kind == "missed_mate"  # the attacker: you had a mate
+    assert prioritise(moments, by_id("pip"))[0].kind == "allowed_mate"  # the beginners' coach: safety first
