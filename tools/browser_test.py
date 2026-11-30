@@ -32,7 +32,7 @@ SITE = Path(__file__).resolve().parents[1] / "site"
 PROJECT_URL = "https://miner707707.github.io/ihatechess/"
 DOMAIN_URL = "https://ihatechess.io/"
 OWN_HOSTS = {"miner707707.github.io", "ihatechess.io", "www.ihatechess.io", "127.0.0.1"}
-PAGES = ["", "features/", "download/", "play/", "fair-play/", "about/", "licence/", "privacy/", "no-such-page/"]
+PAGES = ["", "features/", "download/", "play/", "pro/", "fair-play/", "about/", "licence/", "privacy/", "no-such-page/"]
 WIDTHS = [360, 768, 1280]
 mimetypes.add_type("application/wasm", ".wasm")
 
