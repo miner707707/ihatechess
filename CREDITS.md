@@ -26,6 +26,9 @@ In `assets/photos/` (the app's loading screens), `site/img/photo-*` and `site/im
 | mind-games | Maarten van den Heuvel, [StockSnap](https://stocksnap.io/photo/mind-games-SF8YGVOUL8) | CC0 1.0 |
 | wooden-set | Kristin Hardwick, [StockSnap](https://stocksnap.io/photo/chess-board-NUAITIXILP) | CC0 1.0 |
 | dunedin-1883 | *The Chess Tournament, Garrison Hall, Dunedin*, Burton Brothers, 1883; Museum of New Zealand Te Papa Tongarewa, [source](https://www.rawpixel.com/image/13027726/the-chess-tournament-garrison-hall-dunedin-1883-burton-brothers) | Public domain |
+| hf-marble, hf-metal, hf-tournament, hf-toppled | made for Ihatechess with Higgsfield AI (GPT Image 2.6) | CC0 1.0 |
+| amsterdam-tournament | Wim van Rossem / Anefo, Nationaal Archief, [Wikimedia Commons](https://commons.wikimedia.org/w/index.php?curid=65129272) | CC0 1.0 |
+| met-queen | The Metropolitan Museum of Art, [Wikimedia Commons](https://commons.wikimedia.org/w/index.php?curid=115120972) | CC0 1.0 |
 | meme-1 to meme-3, banner | Ihatechess, made from the CC0 photos above | CC0 1.0 |
 
 Pictures you put in `gallery/` are yours and are never committed.
