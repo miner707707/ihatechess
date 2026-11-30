@@ -1,5 +1,7 @@
-# Deploy the website (the site/ folder, as-is: no build step) to GitHub Pages on every push to main.
-# Free for public repositories. Settings -> Pages -> Source must be "GitHub Actions".
+# Deploy the website (the site/ folder: pages as-is, no build step) to GitHub Pages on every push to main.
+# The Download page's files are made here from the same commit, so its buttons never 404:
+# Ihatechess.exe (PyInstaller on Windows) and the two 1.0 zips (git archive). Keep their names in step with
+# BUILT_ON_DEPLOY in tools/check.py. Free for public repositories. Settings -> Pages -> Source: "GitHub Actions".
 name: Website
 
 on:
@@ -17,13 +19,52 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: python -m pip install --disable-pip-version-check -r requirements.txt
+      - run: python -m PyInstaller --noconfirm --clean Ihatechess.spec
+      - name: Smoke test (the exe starts and is still running after 20 s)
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $p = Start-Process dist\Ihatechess.exe -PassThru
+          Start-Sleep 20
+          if ($p.HasExited) { throw "Ihatechess.exe exited with code $($p.ExitCode)" }
+          Stop-Process -Id $p.Id -Force
+          "{0:N0} MB" -f ((Get-Item dist\Ihatechess.exe).Length / 1MB)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exe
+          path: dist/Ihatechess.exe
+          if-no-files-found: error
+          retention-days: 1
+
   deploy:
+    needs: exe
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: exe
+          path: site/download
+      - name: Zips
+        run: |
+          git archive --format=zip --prefix=Ihatechess-1.0/ -o site/download/Ihatechess-1.0-windows.zip HEAD
+          git archive --format=zip --prefix=Ihatechess-mobile/ -o site/download/Ihatechess-1.0-mobile.zip HEAD:site/play
+          ls -l site/download
+      - run: python3 tools/check.py site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

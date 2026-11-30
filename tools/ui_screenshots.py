@@ -1,6 +1,6 @@
 """Render every screen of the app into PNGs with fixed sizes and demo state.
 
-    QT_QPA_PLATFORM=offscreen python tools/ui_screenshots.py docs/before [--scale 1.25]
+    QT_QPA_PLATFORM=offscreen python tools/ui_screenshots.py docs/shots [--scale 1.25]
 
 Runs headless. Uses a real Stockfish (if found) for engine lines and the
 review, and the synthetic board renderer from tests/ for the overlay backdrop.

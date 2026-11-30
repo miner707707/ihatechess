@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Website: the Download buttons now give real files (`Ihatechess.exe` and both 1.0 zips), built from each commit
+  by the Website workflow; no GitHub release needed. The live check (`tools/browser_test.py --url`) tests them.
+- Website: openly licensed photos and three original memes, animations re-created from the 8B design without
+  libraries (`site/assets/motion.css`, `motion.js`; off for "reduce motion"), finer type.
+- App: with no pictures in `gallery/`, the loading screens show the licensed photos in `assets/photos`.
+- README banner and layout; `CREDITS.md` lists every third-party part and photo.
+
 ## 1.0.0
 
 **Play**

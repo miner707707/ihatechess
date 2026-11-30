@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -43,6 +44,33 @@ def test_gallery_folder(tmp_path: Path) -> None:
     assert load_banner(tmp_path, load_pictures(tmp_path)) == ["A Legend", "Custom"]
     (tmp_path / "banner.txt").write_text("# comment\nMagnus Carlsen\n\nWitty Alien\n")
     assert load_banner(tmp_path) == ["Magnus Carlsen", "Witty Alien"]
+
+
+def test_gallery_falls_back_to_bundled_licensed_photos(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The public .exe has no gallery pictures (gallery/ is private): rather than an empty slideshow,
+    # the loading screens show the openly licensed photos in assets/photos. Any real pictures still win.
+    from PIL import Image
+
+    from chessvision import appinfo
+    from chessvision.gallery import default_gallery_dir
+
+    user, bundle = tmp_path / "user", tmp_path / "bundle"
+    for d in (user / "gallery", bundle / "gallery", bundle / "assets" / "photos"):
+        d.mkdir(parents=True)
+    monkeypatch.setattr(appinfo, "user_root", lambda: user)
+    monkeypatch.setattr(appinfo, "resource_root", lambda: bundle)
+    assert default_gallery_dir() == bundle / "assets" / "photos"
+    Image.new("RGB", (4, 4)).save(bundle / "gallery" / "x.png")
+    assert default_gallery_dir() == bundle / "gallery"
+    Image.new("RGB", (4, 4)).save(user / "gallery" / "mine.jpg")
+    assert default_gallery_dir() == user / "gallery"
+
+
+def test_bundled_photos_all_have_a_recorded_licence() -> None:
+    pics = load_pictures(Path(__file__).resolve().parents[1] / "assets" / "photos")
+    assert len(pics) >= 5
+    for p in pics:
+        assert re.search(r"\b(CC0|CC BY(-SA)? \d|public domain)", p.credit, re.I), f"{p.path.name}: no licence credit"
 
 
 def test_theme_contrast_meets_wcag_aa() -> None:

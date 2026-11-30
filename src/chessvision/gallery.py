@@ -1,6 +1,6 @@
 """User pictures and banner names for the loading screens (no Qt).
 
-Folder layout (``<app folder>/gallery`` by default)::
+Folder layout (``<app folder>/gallery`` by default; ``assets/photos`` when no gallery has pictures)::
 
     gallery/
         Magnus Carlsen.jpg     caption = file name
@@ -34,8 +34,12 @@ class Picture:
 def default_gallery_dir() -> Path:
     from chessvision.appinfo import resource_root, user_root
 
-    mine = user_root() / "gallery"  # a gallery folder next to the .exe wins over the bundled one
-    return mine if mine.is_dir() else resource_root() / "gallery"
+    # A gallery next to the .exe wins over the bundled one; with no pictures in either, the bundled
+    # openly licensed photos (assets/photos, credited in CREDITS.md) are shown.
+    for folder in (user_root() / "gallery", resource_root() / "gallery"):
+        if load_pictures(folder):
+            return folder
+    return resource_root() / "assets" / "photos"
 
 
 def gallery_dir_for(configured: str) -> Path:

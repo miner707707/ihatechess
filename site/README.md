@@ -10,7 +10,8 @@ Everything (fonts, scripts, images) is served from this site; no CDN, trackers, 
 | `play/` | Play in browser: a copy of `mobile/` (edit `mobile/`, then copy it here again) |
 | `404.html` | Shown by GitHub Pages for any missing address |
 | `assets/site.css`, `assets/site.js` | Shared style and the mobile menu |
-| `fonts/`, `img/` | Anton and Work Sans (OFL), screenshots |
+| `assets/motion.css`, `assets/motion.js` | Animations (the 8B ones, without libraries); off for "reduce motion" |
+| `fonts/`, `img/` | Anton and Work Sans (OFL), screenshots, photos and memes (credited in `CREDITS.md`) |
 | `sitemap.xml`, `robots.txt`, `CNAME`, `.nojekyll` | Search engines, custom domain, plain-file publishing |
 
 ## Edit a page
@@ -68,10 +69,12 @@ Both exit with status 1 if anything fails.
 3. Recommended: GitHub → your account **Settings → Pages → Add a domain** (verified domains), and add the
    `TXT` record it shows at GoDaddy, so nobody else can use the domain for their Pages site.
 
-### Release with the .exe
+### Downloads (.exe and zips)
 
-The Download page links to `releases/latest/download/Ihatechess.exe`, so the file must be named
-exactly `Ihatechess.exe`.
-
-1. On Windows, run `build.bat`; it leaves `Ihatechess.exe` in the project folder.
-2. GitHub → **Releases** → open the latest release (or draft `v1.0.1`) → attach `Ihatechess.exe` → Publish.
+The Download page links to three files that the **Website** workflow builds from the same commit and
+publishes in `download/` (they are not in git): `Ihatechess.exe` (PyInstaller on a Windows runner, then a
+start-up smoke test), `Ihatechess-1.0-windows.zip` (the whole project, `git archive`) and
+`Ihatechess-1.0-mobile.zip` (the play page, for offline use). To rename one, change it in
+`download/index.html`, `.github/workflows/pages.yml` and `BUILT_ON_DEPLOY` in `tools/check.py`.
+`python tools/browser_test.py --url https://miner707707.github.io/ihatechess/` checks that each one downloads.
+A GitHub release is optional; on Windows, `build.bat` still builds the same `Ihatechess.exe` locally.

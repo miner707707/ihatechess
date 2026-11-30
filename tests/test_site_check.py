@@ -39,6 +39,19 @@ def test_clean_site_has_no_problems(tmp_path: Path) -> None:
     assert site_check.check_site(site, online=False) == []
 
 
+def test_downloads_built_on_deploy_are_not_missing(tmp_path: Path) -> None:
+    # The Pages workflow builds these three into download/ just before publishing; they are not in git.
+    site = _site(tmp_path, {
+        "download/index.html": ("", '<a href="Ihatechess.exe">exe</a><a href="Ihatechess-1.0-windows.zip">zip</a>'
+                                    '<a href="Ihatechess-1.0-mobile.zip">offline</a>'
+                                    '<a href="Ihatechess-0.9-windows.zip">old</a>'),
+        "404.html": ('<meta name="robots" content="noindex">', ""),
+    })
+    _sitemap(site, "https://ihatechess.io/download/")
+    assert site_check.check_site(site, online=False) == [
+        "download/index.html: Ihatechess-0.9-windows.zip -> missing download/Ihatechess-0.9-windows.zip"]
+
+
 def test_each_break_is_reported(tmp_path: Path) -> None:
     site = _site(tmp_path, {
         "index.html": ('<script src="https://cdn.example.com/lib.js"></script>',

@@ -9,6 +9,9 @@
 <link rel="icon" href="../img/favicon.png">
 <link rel="stylesheet" href="../assets/site.css">
 <script src="../assets/site.js" defer></script>
+<link rel="stylesheet" href="../assets/motion.css">
+<script src="../assets/motion.js" defer></script>
+<script>(d=>{if(!matchMedia('(prefers-reduced-motion: reduce)').matches){d.classList.add('motion');setTimeout(()=>d.dataset.motion||d.classList.remove('motion'),2500)}})(document.documentElement)</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -67,7 +70,7 @@
       <p class="plan-price">.exe</p>
       <p class="plan-note">Windows 10 and 11. No Python needed.</p>
       <ul class="plan-list"><li>One file: double-click Ihatechess.exe</li><li>Settings and logs go to your user folder</li><li>Put Stockfish next to it, or pick it in Settings</li></ul>
-      <a class="btn btn-line" href="https://github.com/miner707707/ihatechess/releases/latest/download/Ihatechess.exe"><i class="corner" aria-hidden="true"></i>Download the latest .exe</a>
+      <a class="btn btn-line" href="Ihatechess.exe" download><i class="corner" aria-hidden="true"></i>Download Ihatechess.exe</a>
     </div>
     <div class="plan">
       <h2 class="cap">Browser</h2>
@@ -75,21 +78,23 @@
       <p class="plan-note">Phones and desktops.</p>
       <ul class="plan-list"><li>Nothing to install</li><li>Stockfish runs on your device</li></ul>
       <a class="btn btn-line" href="../play/"><i class="corner" aria-hidden="true"></i>Play in browser</a>
+      <a class="link cap plan-alt" href="Ihatechess-1.0-mobile.zip" download>Offline copy (zip)</a>
     </div>
     <div class="plan">
       <h2 class="cap">Windows, macOS, Linux</h2>
       <p class="plan-price">Zip</p>
       <p class="plan-note">Double-click launchers; installs Python packages on first start.</p>
       <ul class="plan-list"><li>Windows 10/11 and macOS 12+</li><li>Linux with X11</li></ul>
-      <a class="btn btn-line" href="https://github.com/miner707707/ihatechess/releases/latest"><i class="corner" aria-hidden="true"></i>All release files</a>
+      <a class="btn btn-line" href="Ihatechess-1.0-windows.zip" download><i class="corner" aria-hidden="true"></i>Download the zip</a>
     </div>
   </div>
 </section>
+<div class="photo-band"><img src="../img/photo-wooden-set.webp" alt="" width="1024" height="683" loading="lazy" decoding="async"></div>
 <section>
   <div class="prose">
     <h2 class="h-m">Windows .exe</h2>
     <ol>
-      <li>Download <code>Ihatechess.exe</code> from the latest release.</li>
+      <li>Download <code>Ihatechess.exe</code> with the button above.</li>
       <li>Double-click it. If Windows shows a blue &ldquo;Windows protected your PC&rdquo; box, click <strong>More info</strong>, then <strong>Run anyway</strong>. The app is not code-signed yet.</li>
       <li>For the chess engine, put Stockfish (<code>stockfish*.exe</code>) next to it, or pick it in Settings &rarr; Engine.</li>
     </ol>

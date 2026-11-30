@@ -9,7 +9,9 @@ miner707707.github.io/ihatechess/) and at the root (as on ihatechess.io), with 4
 Every page load must: return 200 (404 for the missing page), request nothing from other hosts, log no
 errors, not scroll sideways, load its images, and keep all visible text at WCAG AA contrast (4.5:1, or 3:1
 for large text) and, outside the play app, at 12px or more. Also: the 404 page's links work with and without JavaScript on both hosts, the mobile menu
-works with Tab, Enter and Escape, and the play page's engine answers and a move can be played.
+works with Tab, Enter and Escape, the play page's engine answers and a move can be played, and the
+animations (motion.js) show every element they hide and stay off for "reduce motion". With --url,
+every download button must give a file (HTTP 200, not a page).
 
 Needs Playwright: pip install playwright && playwright install chromium. Exit status 1 if anything fails.
 """
@@ -108,7 +110,10 @@ def make_handler(prefix: str) -> type[http.server.BaseHTTPRequestHandler]:
             self.send_header("Content-Type", mimetypes.guess_type(file.name)[0] or "application/octet-stream")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # the browser dropped the request (page closed mid-load)
 
         def log_message(self, *args: object) -> None:
             pass
@@ -235,6 +240,42 @@ def test_play_engine(run: Run, browser, base: str) -> None:
     ctx.close()
 
 
+def test_downloads(run: Run, browser, base: str) -> None:
+    """Live site only (the Pages workflow builds the files): every download button gives a file, not a 404."""
+    ctx = browser.new_context()
+    page = ctx.new_page()
+    page.goto(urljoin(base, "download/"))
+    hrefs = page.evaluate("() => [...document.querySelectorAll('a[download]')].map((a) => a.href)")
+    run.check(len(hrefs) == 3, f"download: expected 3 download links, found {len(hrefs)}")
+    for href in hrefs:
+        r = ctx.request.head(href)
+        kind = r.headers.get("content-type", "")
+        run.check(r.status == 200 and "html" not in kind, f"download: {href} -> HTTP {r.status} {kind}")
+    ctx.close()
+
+
+def test_motion(run: Run, browser, base: str) -> None:
+    """Motion never hides content: after scrolling through a page every animated element has been shown,
+    and with "reduce motion" or without JavaScript nothing is animated at all."""
+    for path in [p for p in PAGES[:-1] if p != "play/"]:
+        ctx = browser.new_context(viewport={"width": 1280, "height": 800})
+        page = ctx.new_page()
+        page.goto(urljoin(base, path), wait_until="networkidle")
+        page.evaluate("""async () => { for (let y = 0; y < document.documentElement.scrollHeight; y += 300) {
+                           scrollTo(0, y); await new Promise((r) => setTimeout(r, 60)); } }""")
+        page.wait_for_timeout(1500)
+        left = page.evaluate("""() => document.documentElement.dataset.motion !== 'ready' ? -1 :
+            [...document.querySelectorAll('.rv, .rise, .unveil, .plans, .foot .mark')].filter((e) => !e.classList.contains('is-in')).length""")
+        run.check(left == 0, f"motion /{path}: " + ("motion.js did not start" if left < 0 else f"{left} element(s) never shown"))
+        ctx.close()
+    for opts, what in (({"reduced_motion": "reduce"}, "reduce motion"), ({"java_script_enabled": False}, "no JavaScript")):
+        ctx = browser.new_context(**opts)
+        page = ctx.new_page()
+        page.goto(base)
+        run.check(not page.evaluate("() => document.documentElement.classList.contains('motion')"), f"motion: animates with {what}")
+        ctx.close()
+
+
 def test_phone_layout(run: Run, p, browser, base: str) -> None:
     """On a phone every page renders in standards mode at the phone's width (doctype + viewport meta)."""
     ctx = browser.new_context(**p.devices["iPhone 13"])
@@ -262,7 +303,8 @@ def main() -> int:
         browser = p.chromium.launch()
         for width in WIDTHS:
             for path in PAGES:
-                ctx = browser.new_context(viewport={"width": width, "height": 900})
+                # Measured on the settled page: fade-ins would read as low contrast mid-way (test_motion covers them).
+                ctx = browser.new_context(viewport={"width": width, "height": 900}, reduced_motion="reduce")
                 label = f"{width}px /{path}"
                 load_page(run, ctx.new_page(), urljoin(project, path), label, 404 if path.startswith("no-") else 200)
                 ctx.close()
@@ -273,6 +315,9 @@ def main() -> int:
         test_menu_keyboard(run, browser, project)
         test_phone_layout(run, p, browser, project)
         test_play_engine(run, browser, project)
+        test_motion(run, browser, project)
+        if args.url:
+            test_downloads(run, browser, project)
         browser.close()
     print(f"browser_test.py: {run.checks} checks, {len(run.fails)} failure(s)")
     return 1 if run.fails else 0

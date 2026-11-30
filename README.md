@@ -1,3 +1,12 @@
+<p align="center"><img src="docs/banner.webp" alt="Ihatechess: free chess analysis for Windows, macOS and the web" width="100%"></p>
+
+<p align="center">
+  <a href="https://miner707707.github.io/ihatechess/download/"><b>Download</b></a> &nbsp;&middot;&nbsp;
+  <a href="https://miner707707.github.io/ihatechess/play/"><b>Play in browser</b></a> &nbsp;&middot;&nbsp;
+  <a href="https://miner707707.github.io/ihatechess/">Website</a> &nbsp;&middot;&nbsp;
+  <a href="CREDITS.md">Credits</a>
+</p>
+
 # Ihatechess 1.0
 
 A desktop chess analysis app (plus a mobile web version). Play or paste a game on its board and Stockfish
@@ -5,10 +14,11 @@ calculates as you go. It shows the top 3 moves as arrows, an evaluation bar,
 and a full review that grades every move from Blunder to Brilliant. It can
 also read a board from your screen (Screen sync) and draw the analysis over it.
 
-![Analyse view](docs/main_analyse.png)
-![Review view](docs/main_review.png)
-
-![Overlay with the engine's three best moves and the evaluation bar](docs/overlay.png)
+<p align="center">
+  <img src="docs/main_analyse.png" alt="Analyse view" width="49%">
+  <img src="docs/main_review.png" alt="Review view" width="49%">
+</p>
+<p align="center"><img src="docs/overlay.png" alt="Overlay with the engine's three best moves and the evaluation bar" width="56%"></p>
 
 > ## ⚠️ Fair play
 > This tool shows engine moves in real time. Using engine help during rated or
@@ -97,7 +107,8 @@ Click it to skip once loading is done.
 * **Pictures**: put `.jpg`/`.png` files in the `gallery` folder. The caption
   is the file name, so rename `picture-1.jpg` to `Magnus Carlsen.jpg` to
   caption it. Files named like `picture-1` or `IMG_2041` show no caption.
-  Without pictures, chess pieces rain down instead.
+  Without pictures of your own, it shows the openly licensed photos and memes in
+  `assets/photos` (see [CREDITS.md](CREDITS.md)).
 * **Banner**: edit `gallery/banner.txt` (one name per line).
 * **Facts**: `src/chessvision/funfacts.py`.
 * Turn it off with `"ui": {"show_splash": false}` in `config.json` or `--no-splash`.
@@ -109,6 +120,9 @@ kept out of git on purpose.
 ![Loading screen without pictures](docs/loading_screen.png)
 
 ## Windows .exe
+
+**Get it:** the [Download page](https://miner707707.github.io/ihatechess/download/) has the latest `Ihatechess.exe`, built from this
+repository by the Website workflow (`.github/workflows/pages.yml`).
 
 **Run it:** double-click `Ihatechess.exe`. It opens in its own window, with no console and no browser.
 It does not need Python. Settings and logs go to `%LOCALAPPDATA%\ChessVision\chessvision\`, so the

@@ -4,7 +4,8 @@
     python tools/check.py [SITE_DIR] [--online]
 
 Exit status 1 if anything fails. For every .html page under SITE_DIR (default: site):
-  * internal links and sources resolve to a file (a folder means its index.html), #fragments to an id
+  * internal links and sources resolve to a file (a folder means its index.html), #fragments to an id;
+    the downloads in BUILT_ON_DEPLOY count as present (the Pages workflow builds them)
   * no root-absolute internal link ("/page/"): GitHub Pages serves this site under /ihatechess/
   * no duplicate id; every <img> has an alt attribute
   * no empty href and no placeholder left in a URL (OWNER, __REPO__, <owner>)
@@ -30,6 +31,8 @@ RESOURCE_ATTRS = {("script", "src"), ("img", "src"), ("source", "src"), ("iframe
                   ("video", "src"), ("audio", "src"), ("embed", "src")}
 RESOURCE_RELS = {"stylesheet", "icon", "preload", "modulepreload", "manifest", "preconnect", "dns-prefetch"}
 CSS_URL = re.compile(r"url\(\s*['\"]?([^'\")]+)['\"]?\s*\)|@import\s+['\"]([^'\"]+)['\"]")
+# Made by .github/workflows/pages.yml just before publishing (not in git): keep the two lists in step.
+BUILT_ON_DEPLOY = {"download/Ihatechess.exe", "download/Ihatechess-1.0-windows.zip", "download/Ihatechess-1.0-mobile.zip"}
 
 
 class Page(HTMLParser):
@@ -130,7 +133,8 @@ def check_site(site: Path, online: bool) -> list[str]:
                 if tag == "a" and is_external(target_url):
                     external_links.add(target_url)
                 continue
-            if not target.is_file():
+            built = site in target.parents and target.relative_to(site).as_posix() in BUILT_ON_DEPLOY
+            if not target.is_file() and not built:
                 problems.append(f"{rel}: {url} -> missing {target.relative_to(site) if site in target.parents else target}")
             elif frag and target.suffix == ".html" and frag not in pages.get(target, Page()).ids:
                 problems.append(f"{rel}: {url} -> no id #{frag} in {target.relative_to(site)}")
