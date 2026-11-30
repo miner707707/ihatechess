@@ -28,6 +28,7 @@ PERSONAS: tuple[Persona, ...] = (
             {"hung_piece": "Before every move, ask: what can my opponent take now?",
              "allowed_mate": "Check your king's escape squares before you push pawns in front of it.",
              "missed_mate": "When the enemy king looks stuck, look at every check first.",
+             "missed_material": "Free pieces are a gift: before you move, check what you can take for free.",
              "default": "Find the one move that keeps everything safe, then play."},
             "#6B8F47", "♙", True),
     Persona("wren", "Professor Wren", "Detailed teaching: the why behind every move", ("positional", "hung_piece", "middlegame"),

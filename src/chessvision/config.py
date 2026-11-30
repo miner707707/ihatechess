@@ -154,6 +154,13 @@ class LibraryConfig:
 
 
 @dataclass
+class CoachConfig:
+    persona: str = "pip"  # id from coach/personas.py
+    games: int = 20  # how many recent games "Analyse my recent games" looks at
+    batch_depth: int = 10  # engine depth per move for that batch (the full review uses engine.review_depth)
+
+
+@dataclass
 class AppConfig:
     capture: CaptureConfig = field(default_factory=CaptureConfig)
     board: BoardConfig = field(default_factory=BoardConfig)
@@ -163,6 +170,7 @@ class AppConfig:
     analysis: AnalysisConfig = field(default_factory=AnalysisConfig)
     ui: UiConfig = field(default_factory=UiConfig)
     library: LibraryConfig = field(default_factory=LibraryConfig)
+    coach: CoachConfig = field(default_factory=CoachConfig)
     debug: bool = False
     fair_play_acknowledged: bool = False
 

@@ -13,7 +13,7 @@ import chess
 from chessvision.analysis.move_classifier import Category
 from chessvision.analysis.review import MoveRow
 
-MISTAKES = {Category.BLUNDER, Category.MISTAKE, Category.MISS, Category.MISSED_WIN, Category.INACCURACY}
+MISTAKES = {Category.BLUNDER, Category.MISTAKE, Category.MISS, Category.MISSED_WIN}  # inaccuracies are noise
 VALUE = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9, chess.KING: 0}
 OPENING_PLIES = 20  # a move in the first 10 moves counts as an opening moment
 ENDGAME_PIECES = 6  # at most this many non-pawn, non-king pieces left = endgame
@@ -61,6 +61,19 @@ def _hung(board: chess.Board, mover: chess.Color) -> tuple[str, str] | None:
     return chess.piece_name(board.piece_type_at(best[1])), chess.square_name(best[1])  # type: ignore[arg-type]
 
 
+def _wins_material(board: chess.Board, move: chess.Move) -> bool:
+    """A capture that wins something: the victim is undefended, or worth more than the capturing piece."""
+    if not board.is_capture(move):
+        return False
+    victim = chess.PAWN if board.is_en_passant(move) else board.piece_type_at(move.to_square)
+    attacker = board.piece_type_at(move.from_square)
+    if victim is None or attacker is None:
+        return False
+    after = board.copy()
+    after.push(move)
+    return not after.attackers(after.turn, move.to_square) or VALUE[victim] > VALUE[attacker]
+
+
 def _mate_for(score: chess.engine.Score, color: chess.Color) -> int | None:
     return (score if color == chess.WHITE else -score).mate()  # scores are White POV
 
@@ -83,7 +96,7 @@ def find_moments(board: chess.Board, rows: list[MoveRow], only: chess.Color | No
             kind = "missed_mate"
         elif (h := _hung(replay, row.mover)) is not None:
             kind, (piece, square) = "hung_piece", h
-        elif "x" in row.best_san and san_board.is_capture(san_board.parse_san(row.best_san)):
+        elif _wins_material(san_board, san_board.parse_san(row.best_san)):
             kind = "missed_material"
         else:
             kind = "positional"

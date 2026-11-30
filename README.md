@@ -110,6 +110,20 @@ Ihatechess is not affiliated with or endorsed by Chess.com.
 * Select a game and click **Analyse this game** (or double-click it): it opens on the board and the review starts.
 * Chess960 and other variants are skipped. If Chess.com is unreachable, the status line says so and your saved games stay.
 
+## Coach (works offline)
+
+**Coach** (the fifth section) explains mistakes instead of only showing numbers. Stockfish on your PC finds them;
+the coach says *why* each one hurts (a piece left hanging, a mate allowed or missed, material missed, a
+positional slip) and what to play instead, in its own voice.
+
+* **Coaches:** Pip (beginners), Professor Wren (detailed teaching), Ida Storm (attack), Atlas (strategy),
+  Sol Marín (endgames), Blitz Kade (tactics). All are original characters; six more arrive in a later update.
+* **The game on the board:** review a game (Review section); the coach explains its biggest mistakes.
+* **Your games:** after syncing (Games section), *Analyse my recent games* finds your recurring mistakes, your
+  weakest openings and your accuracy per month, writes a report (saved, available offline) and builds training
+  positions from your own games: pick one and click *Practise this position*.
+* Small inaccuracies are left out on purpose: the coach talks about mistakes that cost games.
+
 ## Loading screens and your pictures
 
 While the app starts, and while a game is being analysed, an animated loading

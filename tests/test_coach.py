@@ -6,6 +6,8 @@ import re
 
 import chess
 
+from chess.engine import Cp
+
 from tests_support import fools_mate_missed, hung_bishop
 
 
@@ -81,3 +83,25 @@ def test_each_coach_puts_its_own_focus_first() -> None:
     moments = find_moments(board, review.rows)
     assert prioritise(moments, by_id("ida-storm"))[0].kind == "missed_mate"  # the attacker: you had a mate
     assert prioritise(moments, by_id("pip"))[0].kind == "allowed_mate"  # the beginners' coach: safety first
+
+
+def test_inaccuracies_are_not_moments() -> None:
+    from chessvision.coach.moments import find_moments
+    from tests_support import review_of
+
+    # 1.e4 e5 2.a3?! (an inaccuracy, -40) - not worth a coach's time
+    board, review = review_of([("e2e4", [("e2e4", Cp(30))]), ("e7e5", [("e7e5", Cp(30))]),
+                               ("a2a3", [("g1f3", Cp(40))])], [("b8c6", Cp(-40))])
+    assert review.rows[-1].category.value == "Inaccuracy"
+    assert find_moments(board, review.rows) == []
+
+
+def test_an_even_trade_is_not_missed_material() -> None:
+    from chessvision.coach.moments import _wins_material
+
+    b = chess.Board("4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1")  # exd5: pawn takes an undefended pawn: wins material
+    assert _wins_material(b, b.parse_san("exd5"))
+    b = chess.Board("4k3/8/2p5/3p4/4P3/8/8/4K3 w - - 0 1")  # d5 defended by c6: pawn for pawn, an even trade
+    assert not _wins_material(b, b.parse_san("exd5"))
+    b = chess.Board("4k3/8/2p5/3q4/4P3/8/8/4K3 w - - 0 1")  # pawn takes a defended queen: wins material
+    assert _wins_material(b, b.parse_san("exd5"))

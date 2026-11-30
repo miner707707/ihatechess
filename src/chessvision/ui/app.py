@@ -510,6 +510,7 @@ class MainWindow(AnalyseBoardMixin, QMainWindow):
         cancel = threading.Event()
         self._review_cancel = cancel
         game = board.copy()
+        self._review_game = game
         e = self.cfg.engine
         acfg = self.cfg.analysis
         bridge = self.bridge
@@ -562,6 +563,8 @@ class MainWindow(AnalyseBoardMixin, QMainWindow):
     def _on_review_done(self, review: GameReview) -> None:
         self._close_review_loader()
         self.review = review
+        if getattr(self, "_review_game", None) is not None and not review.cancelled:
+            self.coach_view.set_game(self._review_game, review)
         self.review_table.show_review(review)
         self.review_summary.setText(f"Opening: {review.opening}" if review.opening else "")
         self.btn_review.setEnabled(True)

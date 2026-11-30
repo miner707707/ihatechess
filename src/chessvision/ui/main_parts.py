@@ -103,7 +103,7 @@ class AnalyseBoardMixin:
         hl.addStretch(1)
         self.nav_group = QButtonGroup(self)
         self.nav_buttons = []
-        for i, name in enumerate(("Analyse", "Review", "Screen sync", "Games")):
+        for i, name in enumerate(("Analyse", "Review", "Screen sync", "Games", "Coach")):
             b = _button(name, lambda _=False, k=i: self.set_page(k), name="nav", checkable=True)
             self.nav_group.addButton(b)
             self.nav_buttons.append(b)
@@ -179,6 +179,7 @@ class AnalyseBoardMixin:
         self.pages.addWidget(_scroll(self._page_review()))
         self.pages.addWidget(_scroll(self._page_sync()))
         self.pages.addWidget(self._page_games())
+        self.pages.addWidget(self._page_coach())
         self.side_panel = QWidget()
         sp = QVBoxLayout(self.side_panel)
         sp.setContentsMargins(SPACE(3), SPACE(2), SPACE(3), SPACE(2))
@@ -444,7 +445,34 @@ class AnalyseBoardMixin:
                 lc.chesscom_username = name
                 save_config(self.cfg, getattr(self, "cfg_path", None))
         self.games_view.username_changed.connect(remember)
+        self._library = library
         return self.games_view
+
+    def _page_coach(self) -> QWidget:
+        from chessvision.analysis.review import engine_analyser
+        from chessvision.coach.batch import analyse_games
+        from chessvision.config import save_config
+        from chessvision.engine.discovery import find_stockfish
+        from chessvision.ui.coach_view import CoachView
+
+        cfg = self.cfg
+
+        def run_batch(games, progress, cancel):  # type: ignore[no-untyped-def]  # worker thread, no widgets
+            path = find_stockfish(cfg.engine.path)
+            if path is None or self._library is None:
+                raise RuntimeError("Stockfish not found: set it in Settings → Engine.")
+            with engine_analyser(str(path), cfg.coach.batch_depth, None, cfg.engine.threads, cfg.engine.hash_mb) as an:
+                return analyse_games(self._library, games, an, cfg.analysis, progress, cancel)
+
+        self.coach_view = CoachView(self._library, lambda: cfg.library.chesscom_username, run_batch,
+                                    cfg.coach.persona, cfg.coach.games)
+        self.coach_view.practise.connect(lambda fen: self._import_text(fen))
+
+        def remember(persona_id: str) -> None:
+            cfg.coach.persona = persona_id
+            save_config(cfg, getattr(self, "cfg_path", None))
+        self.coach_view.persona_changed.connect(remember)
+        return self.coach_view
 
     def _page_sync(self) -> QWidget:
         page = QWidget()
