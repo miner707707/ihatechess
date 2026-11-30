@@ -161,6 +161,11 @@ class CoachConfig:
 
 
 @dataclass
+class ProConfig:
+    licence: str = ""  # signed Pro licence key (checked offline against pro/keys.py's public key)
+
+
+@dataclass
 class AppConfig:
     capture: CaptureConfig = field(default_factory=CaptureConfig)
     board: BoardConfig = field(default_factory=BoardConfig)
@@ -171,6 +176,7 @@ class AppConfig:
     ui: UiConfig = field(default_factory=UiConfig)
     library: LibraryConfig = field(default_factory=LibraryConfig)
     coach: CoachConfig = field(default_factory=CoachConfig)
+    pro: ProConfig = field(default_factory=ProConfig)
     debug: bool = False
     fair_play_acknowledged: bool = False
 

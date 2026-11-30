@@ -19,6 +19,7 @@ from chessvision.coach.personas import PERSONAS, Persona
 from chessvision.coach.reports import build_report, save_report
 from chessvision.coach.training import Exercise, plan
 from chessvision.library.store import Library, StoredGame
+from chessvision.pro.entitlement import Entitlements, Feature
 from chessvision.ui.panels import heading
 from chessvision.ui.theme import PALETTE, SPACE
 
@@ -63,8 +64,10 @@ class CoachView(QWidget):
     persona_changed = pyqtSignal(str)
 
     def __init__(self, library: Library | None, username: Callable[[], str], run_batch: Batch,
-                 persona_id: str = "pip", games: int = 20, parent: QWidget | None = None) -> None:
+                 persona_id: str = "pip", games: int = 20, ent: Callable[[], Entitlements] | None = None,
+                 parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.ent = ent or (lambda: Entitlements(None, sales_open=False))
         self.library, self.username, self.run_batch = library, username, run_batch
         self._game: tuple[chess.Board, GameReview] | None = None
         self._exercises: list[Exercise] = []
@@ -81,11 +84,8 @@ class CoachView(QWidget):
         offline.setWordWrap(True)
         lay.addWidget(offline)
         self.coach = QComboBox()
-        self._personas: list[Persona] = [p for p in PERSONAS if p.polished]
-        for p in self._personas:
-            self.coach.addItem(f"{p.glyph}  {p.name}: {p.focus_text}")
-        ids = [p.id for p in self._personas]
-        self.coach.setCurrentIndex(ids.index(persona_id) if persona_id in ids else 0)
+        self._personas: list[Persona] = []
+        self.refresh_coaches(persona_id)
         self.coach.currentIndexChanged.connect(lambda _i: (self._explain(), self.persona_changed.emit(self.persona.id)))
         lay.addWidget(self.coach)
         self.explanation = QPlainTextEdit()
@@ -117,6 +117,19 @@ class CoachView(QWidget):
         self.practise_btn.clicked.connect(self._practise)
         lay.addWidget(self.practise_btn)
 
+    def refresh_coaches(self, keep: str = "") -> None:
+        """List the coaches this copy may use (after activating Pro, call again)."""
+        keep = keep or (self.persona.id if self._personas else "pip")
+        ent = self.ent()
+        self._personas = [p for p in PERSONAS if p.polished and ent.coach_allowed(p.id)]
+        self.coach.blockSignals(True)
+        self.coach.clear()
+        for p in self._personas:
+            self.coach.addItem(f"{p.glyph}  {p.name}: {p.focus_text}")
+        ids = [p.id for p in self._personas]
+        self.coach.setCurrentIndex(ids.index(keep) if keep in ids else 0)
+        self.coach.blockSignals(False)
+
     @property
     def persona(self) -> Persona:
         return self._personas[max(0, self.coach.currentIndex())]
@@ -139,6 +152,10 @@ class CoachView(QWidget):
 
     # ---------------------------------------------------------------- your games
     def analyse_games(self) -> None:
+        if not self.ent().allows(Feature.LONG_TERM_INSIGHTS):
+            self.status.setText("Reports across your games are part of Ihatechess Pro (see the Pro section). "
+                                "Explanations for the game on the board stay free.")
+            return
         user = self.username().strip().lower()
         games = self.library.games(user, limit=self.games_count.value()) if self.library and user else []
         if not games:

@@ -27,3 +27,6 @@ dist/
 /Ihatechess.exe
 .worktrees/
 .superpowers/
+
+# Pro licence private keys: never commit
+*.pem

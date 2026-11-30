@@ -8,6 +8,7 @@ chess==1.11.2
 scikit-learn==1.9.1
 platformdirs==4.14.9
 Pillow==13.0.0
+cryptography==50.0.1  # Pro licence signatures (Apache-2.0 / BSD)
 
 # Build the Windows .exe (build.bat)
 pyinstaller==6.22.3

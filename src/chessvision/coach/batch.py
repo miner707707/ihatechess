@@ -15,6 +15,7 @@ from chessvision.coach.moments import find_moments
 from chessvision.coach.reports import load_facts, save_facts
 from chessvision.config import AnalysisConfig
 from chessvision.library.store import Library, StoredGame
+from chessvision.pro.entitlement import Entitlements, Feature
 
 
 def facts_for(g: StoredGame, board: chess.Board, review: GameReview) -> GameFacts:
@@ -28,8 +29,10 @@ def facts_for(g: StoredGame, board: chess.Board, review: GameReview) -> GameFact
 
 def analyse_games(lib: Library, games: list[StoredGame], analyse: Analyser, cfg: AnalysisConfig | None = None,
                   progress: Callable[[int, int], None] | None = None,
-                  cancel: threading.Event | None = None) -> list[GameFacts]:
+                  cancel: threading.Event | None = None, ent: Entitlements | None = None) -> list[GameFacts]:
     """Facts for ``games``: cached ones from the library, the rest analysed now and cached."""
+    if ent is not None:
+        ent.require(Feature.LONG_TERM_INSIGHTS)
     cached = load_facts(lib, [g.id for g in games])
     reviewer = GameReviewer(analyse, cfg or AnalysisConfig())
     out: list[GameFacts] = []

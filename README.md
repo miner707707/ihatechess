@@ -124,6 +124,19 @@ positional slip) and what to play instead, in its own voice.
   positions from your own games: pick one and click *Practise this position*.
 * Small inaccuracies are left out on purpose: the coach talks about mistakes that cost games.
 
+## Free and Pro
+
+Free keeps the core: board, Stockfish analysis, arrows, evaluation bar, PGN/FEN/Lichess import, the full move
+review and coach explanations for the game on the board (coaches Pip and Professor Wren).
+**Pro** ($4.99 a month or $39.99 a year) adds Chess.com sync, all coaches, reports across your games
+(recurring mistakes, openings, progress, training) and, later, AI conversations with a coach.
+
+* **Early access:** Pro is not on sale yet, so every copy has the Pro features for now (the Pro section says so).
+* A Pro licence is a signed key, checked on your PC (works offline). Paste it in the Pro section.
+* For the developer: `python tools/licence_tool.py keygen <path outside the project>` makes the signing key and
+  writes the public half into `src/chessvision/pro/keys.py`; `issue` makes licence keys. Sales open when
+  `SALES_OPEN = True` and `BUY_URL` is set there, after the steps in `docs/2.0/business-and-launch.md`.
+
 ## Loading screens and your pictures
 
 While the app starts, and while a game is being analysed, an animated loading

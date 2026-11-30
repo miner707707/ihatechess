@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from chessvision.library.store import ArchiveState, Library
+from chessvision.pro.entitlement import Entitlements, Feature
 from chessvision.sources.base import GameSource, SourceError
 
 
@@ -20,7 +21,9 @@ class SyncResult:
 
 def sync_user(source: GameSource, library: Library, username: str,
               progress: Callable[[int, int], None] | None = None,
-              now: Callable[[], float] = time.time) -> SyncResult:
+              now: Callable[[], float] = time.time, ent: Entitlements | None = None) -> SyncResult:
+    if ent is not None:
+        ent.require(Feature.CHESSCOM_SYNC)  # raises ProRequired before anything is fetched
     user = username.lower()
     new = checked = skipped = 0
     try:

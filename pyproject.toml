@@ -18,6 +18,7 @@ dependencies = [
     "chess>=1.10",
     "scikit-learn>=1.4",
     "platformdirs>=4.0",
+    "cryptography>=42",
 ]
 
 [project.optional-dependencies]

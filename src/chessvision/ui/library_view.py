@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Callable
 
 from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtWidgets import (
@@ -11,6 +12,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QWidget)
 
 from chessvision.library.store import Library, LibraryError, StoredGame
+from chessvision.pro.entitlement import Entitlements, Feature
 from chessvision.sources.base import GameSource, SourceError
 from chessvision.sources.chesscom import UNOFFICIAL, valid_username
 from chessvision.sources.sync import SyncResult, sync_user
@@ -37,9 +39,10 @@ class LibraryView(QWidget):
     username_changed = pyqtSignal(str)
 
     def __init__(self, library: Library | None, source: GameSource, username: str = "", page_size: int = 200,
-                 parent: QWidget | None = None) -> None:
+                 ent: Callable[[], Entitlements] | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.library, self.source, self.page_size = library, source, page_size
+        self.ent = ent or (lambda: Entitlements(None, sales_open=False))
         self._busy = False
         self._sig = _Signals()
         self._sig.progress.connect(self._on_progress)
@@ -122,12 +125,17 @@ class LibraryView(QWidget):
         if not valid_username(name):
             self.status.setText("A Chess.com username has 3 to 25 letters, digits, _ or -.")
             return
+        ent = self.ent()
+        if not ent.allows(Feature.CHESSCOM_SYNC):
+            self.status.setText("Chess.com sync is part of Ihatechess Pro (see the Pro section). "
+                                "Games you already saved stay available.")
+            return
         self.username_changed.emit(name)
         self._busy = True
         self.sync_btn.setEnabled(False)
         self.status.setText("Syncing with Chess.com…")
         lib, src, sig = self.library, self.source, self._sig
-        threading.Thread(target=lambda: sig.done.emit(sync_user(src, lib, name, progress=sig.progress.emit)),
+        threading.Thread(target=lambda: sig.done.emit(sync_user(src, lib, name, progress=sig.progress.emit, ent=ent)),
                          daemon=True, name="chesscom-sync").start()
 
     def _on_progress(self, done: int, total: int) -> None:

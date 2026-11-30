@@ -103,7 +103,7 @@ class AnalyseBoardMixin:
         hl.addStretch(1)
         self.nav_group = QButtonGroup(self)
         self.nav_buttons = []
-        for i, name in enumerate(("Analyse", "Review", "Screen sync", "Games", "Coach")):
+        for i, name in enumerate(("Analyse", "Review", "Screen sync", "Games", "Coach", "Pro")):
             b = _button(name, lambda _=False, k=i: self.set_page(k), name="nav", checkable=True)
             self.nav_group.addButton(b)
             self.nav_buttons.append(b)
@@ -180,6 +180,7 @@ class AnalyseBoardMixin:
         self.pages.addWidget(_scroll(self._page_sync()))
         self.pages.addWidget(self._page_games())
         self.pages.addWidget(self._page_coach())
+        self.pages.addWidget(self._page_pro())
         self.side_panel = QWidget()
         sp = QVBoxLayout(self.side_panel)
         sp.setContentsMargins(SPACE(3), SPACE(2), SPACE(3), SPACE(2))
@@ -431,13 +432,18 @@ class AnalyseBoardMixin:
         from chessvision.sources.chesscom import ChessCom
         from chessvision.ui.library_view import LibraryView
 
+        from chessvision.pro import keys
+        from chessvision.pro.entitlement import Entitlements
+
+        self.ent = Entitlements.from_token(self.cfg.pro.licence, keys.PUBLIC_KEY, sales_open=keys.SALES_OPEN)
         try:
             library = open_library(library_path_for(self.cfg))
         except LibraryError:
             log.exception("game library unavailable")
             library = None
         lc = self.cfg.library
-        self.games_view = LibraryView(library, ChessCom(timeout=lc.timeout_s), lc.chesscom_username, lc.page_size)
+        self.games_view = LibraryView(library, ChessCom(timeout=lc.timeout_s), lc.chesscom_username, lc.page_size,
+                                      ent=lambda: self.ent)
         self.games_view.open_game.connect(lambda pgn: self._import_text(pgn, review_after=True))
 
         def remember(name: str) -> None:
@@ -462,10 +468,10 @@ class AnalyseBoardMixin:
             if path is None or self._library is None:
                 raise RuntimeError("Stockfish not found: set it in Settings → Engine.")
             with engine_analyser(str(path), cfg.coach.batch_depth, None, cfg.engine.threads, cfg.engine.hash_mb) as an:
-                return analyse_games(self._library, games, an, cfg.analysis, progress, cancel)
+                return analyse_games(self._library, games, an, cfg.analysis, progress, cancel, ent=self.ent)
 
         self.coach_view = CoachView(self._library, lambda: cfg.library.chesscom_username, run_batch,
-                                    cfg.coach.persona, cfg.coach.games)
+                                    cfg.coach.persona, cfg.coach.games, ent=lambda: self.ent)
         self.coach_view.practise.connect(lambda fen: self._import_text(fen))
 
         def remember(persona_id: str) -> None:
@@ -473,6 +479,22 @@ class AnalyseBoardMixin:
             save_config(cfg, getattr(self, "cfg_path", None))
         self.coach_view.persona_changed.connect(remember)
         return self.coach_view
+
+    def _page_pro(self) -> QWidget:
+        from chessvision.config import save_config
+        from chessvision.pro import keys
+        from chessvision.pro.entitlement import Entitlements
+        from chessvision.ui.pro_view import ProView
+
+        view = ProView(lambda: self.ent, keys.PUBLIC_KEY, keys.SALES_OPEN, keys.BUY_URL)
+
+        def activated(token: str) -> None:
+            self.cfg.pro.licence = token
+            save_config(self.cfg, getattr(self, "cfg_path", None))
+            self.ent = Entitlements.from_token(token, keys.PUBLIC_KEY, sales_open=keys.SALES_OPEN)
+            self.coach_view.refresh_coaches()
+        view.activated.connect(activated)
+        return _scroll(view)
 
     def _page_sync(self) -> QWidget:
         page = QWidget()
