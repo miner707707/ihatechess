@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import calendar
 import json
 import re
 import urllib.error
@@ -14,6 +15,8 @@ API = "https://api.chess.com/pub/player/"
 USER_AGENT = f"Ihatechess/{__version__} (+https://github.com/miner707707/ihatechess)"
 UNOFFICIAL = "Unofficial: not affiliated with or endorsed by Chess.com."
 _NAME = re.compile(r"^[A-Za-z0-9_-]{3,25}$")
+_MONTH = re.compile(r"/games/(\d{4})/(\d{2})$")
+GRACE_S = 86400  # a game ending at midnight can land in the archive a little late
 _HEADER = re.compile(r'^\[(\w+) "([^"]*)"\]$', re.M)
 
 
@@ -72,6 +75,14 @@ class ChessCom:
         if not valid_username(username):
             raise SourceError("invalid_name", "A Chess.com username has 3 to 25 letters, digits, _ or -.")
         return username.lower()
+
+    def archive_closed(self, archive: str, now: float) -> bool:
+        m = _MONTH.search(archive)
+        if not m:
+            return False
+        year, month = int(m.group(1)), int(m.group(2))
+        next_month = calendar.timegm((year + month // 12, month % 12 + 1, 1, 0, 0, 0))
+        return now >= next_month + GRACE_S
 
     def archives(self, username: str) -> list[str]:
         user = self._check(username)

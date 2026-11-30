@@ -37,6 +37,10 @@ class GameSource(Protocol):
 
     def month(self, username: str, archive: str, etag: str) -> MonthResult: ...
 
+    def archive_closed(self, archive: str, now: float) -> bool:
+        """True when no more games can appear in this archive, so it never needs fetching again."""
+        ...
+
 
 def urllib_fetch(timeout: float) -> Fetch:
     def fetch(url: str, headers: dict[str, str]) -> tuple[int, dict[str, str], bytes]:
