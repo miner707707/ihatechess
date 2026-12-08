@@ -524,6 +524,7 @@ def thumb_blunder() -> None:
 def thumb_fork() -> None:
     im = thumb_bg("#2E4E73", "#05070C", W * 0.66, H * 0.5)
     b = chess.Board("2q2rk1/pp2Nppp/2r5/8/8/4B3/PPP2PPP/3R2K1 b - - 0 20")
+    assert b.is_valid() and b.is_check()  # Ne7+ really forks K, Q and R
     bi = board_image(b, 200, tint={"e7": GOLD, "c8": "#E8604C", "c6": "#E8604C", "g8": "#E8604C"}, glows={"e7": GOLD},
                      arrows=[("e7", "c8", GOLD), ("e7", "c6", GOLD), ("e7", "g8", GOLD)],
                      badges={"e7": ("!", GREAT)},
@@ -866,7 +867,7 @@ def leaderboard_panel(w: int = 1200, h: int = 860) -> Image.Image:
     return with_fx(lay, GOLD, 30, glow_strength=0.8)
 
 
-def puzzle_station(im: Image.Image, P: Iso, x: float, y: float, sign_px: int) -> None:
+def puzzle_station(im: Image.Image, P: Iso, x: float, y: float, sign_px: int, sign_z: float = 2.4) -> None:
     box(im, P, x, y, 0, 1.6, 1.6, 0.25, "#3A2C18")
     box(im, P, x + 0.5, y + 0.5, 0.25, 0.6, 0.6, 1.0, "#2B1A12")
     box(im, P, x + 0.15, y + 0.15, 1.25, 1.3, 1.3, 0.12, GOLD)
@@ -877,7 +878,7 @@ def puzzle_station(im: Image.Image, P: Iso, x: float, y: float, sign_px: int) ->
     dd.rounded_rectangle((0, 0, 899, 259), radius=60, fill=rgb(GOLD))
     dd.text((450, 132), "DAILY PUZZLE", font=font(ANTON, 150), fill=rgb(INK), anchor="mm")
     sign = sign.resize((sign_px, sign_px * 260 // 900), Image.LANCZOS)
-    sx, sy = P(x + 0.8, y + 0.8, 2.7)
+    sx, sy = P(x + 0.8, y + 0.8, sign_z)
     put(im, with_fx(sign, GOLD, sign_px * 0.04, drop=sign_px * 0.02, drop_r=sign_px * 0.02), sx, sy)
     put(im, emoji("🧩", sign_px * 28 // 100, outline=6), sx + sign_px * 0.55, sy - sign_px * 0.12)
 
@@ -905,9 +906,10 @@ def arena(im: Image.Image, P: Iso, x: float, y: float, n: float, inside, ring: s
     ImageDraw.Draw(ln).line(inner + [inner[0]], fill=rgb("#FF5050"), width=12)
     im.alpha_composite(glow(ln, "#FF2020", 18, 2.0))
     im.alpha_composite(ln)
-    decal = neon_text(label, 200, ring, track=14)
-    dw = n - 0.9
-    on_top(im, P, decal, x + 0.45, y + n - 0.35 - dw * decal.height / decal.width, 0.41, dw, dw * decal.height / decal.width)
+    decal = text(label, 200, fill=("#FFFFFF", "#FFC9C9"), glow_color=ring, glow_r=12, track=14)
+    dw = n - 1.4
+    dh = dw * decal.height / decal.width
+    on_top(im, P, decal, x + 0.3, y + n - 0.25 - dh, 0.41, dw, dh)
     for px, py in ((x + 0.05, y + 0.05), (x + n - 0.31, y + 0.05), (x + 0.05, y + n - 0.31)):
         post(im, P, px, py, ring)
     inside()
@@ -945,7 +947,7 @@ def lobby_1() -> None:
     room(im, P, 13, 11, 3.4, "#2E221B", "#261C16", "#3A2A22")
     on_wall_y(im, P, neon_text("iHATECHESS", 300, RED), 1.2, 3.4, 8.4)
     on_wall_y(im, P, with_fx(logo(400), "#FFB36B", 18), 10.0, 3.2, 2.3)
-    on_wall_x(im, P, leaderboard_panel(), 8.0, 3.2, 4.6)
+    on_wall_x(im, P, leaderboard_panel(), 5.8, 3.2, 4.0)
     games = [board_from("e4 e5 Nf3 Nc6 Bb5 a6"), board_from("d4 d5 c4 e6 Nc3 Nf6"),
              board_from("e4 c5 Nf3 d6 d4 cxd4"), board_from("e4 e6 d4 d5 Nc3 Bb4")]
     pal = [("#C0392B", "#2E86C1"), ("#27AE60", "#F39C12"), ("#8E44AD", "#16A085"), ("#D35400", "#7F8C8D")]
@@ -953,7 +955,7 @@ def lobby_1() -> None:
     items: list[tuple[float, object]] = [
         (x + y + 1.5, (lambda x=x, y=y, k=k: chess_table(im, P, x, y, pal[k], games[k])))
         for k, (x, y) in enumerate(tables)]
-    items.append((1.8 + 7.8 + 1.6, lambda: puzzle_station(im, P, 1.8, 7.8, 560)))
+    items.append((1.6 + 8.3 + 1.6, lambda: puzzle_station(im, P, 1.6, 8.3, 560)))
     ax, ay, n = 8.2, 3.8, 4.0
     items.append((ax + ay + n, lambda: arena(im, P, ax, ay, n, lambda: chess_table(
         im, P, ax + n / 2 - 0.75, ay + n / 2 - 0.75, ("#E74C3C", "#ECF0F1"), board_from("e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5")))))
@@ -983,7 +985,7 @@ def lobby_2() -> None:
     tx, ty = ax + n / 2 - 0.75, ay + n / 2 - 0.75
     arena(im, P, ax, ay, n, lambda: chess_table(im, P, tx, ty, ("#E74C3C", "#ECF0F1"),
                                                 board_from("e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Nxd5 Nxf7")))
-    puzzle_station(im, P, 8.9, 3.4, 600)
+    puzzle_station(im, P, 9.4, 3.6, 600, sign_z=3.0)
     hx, hy = P(tx - 0.55, ty + 0.75, 2.3)
     put(im, emoji("😰", 130, outline=6), hx, hy)
     fx, fy = P(tx + 2.05, ty + 0.75, 2.3)
