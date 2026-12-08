@@ -754,33 +754,36 @@ def warp(dst: Image.Image, src: Image.Image, o: tuple[float, float], va: tuple[f
     dst.alpha_composite(src.transform(dst.size, Image.AFFINE, coeffs, Image.BICUBIC))
 
 
+def on_plane(dst: Image.Image, src: Image.Image, o: tuple[float, float], a: tuple[float, float],
+             b: tuple[float, float]) -> None:
+    """Map src's top-left/top-right/bottom-left corners onto screen points o, a, b."""
+    warp(dst, src, o, ((a[0] - o[0]) / src.width, (a[1] - o[1]) / src.width),
+         ((b[0] - o[0]) / src.height, (b[1] - o[1]) / src.height))
+
+
 def on_top(dst: Image.Image, P: Iso, src: Image.Image, x: float, y: float, z: float, w: float, d: float) -> None:
-    o, a, b = P(x, y, z), P(x + w, y, z), P(x, y + d, z)
-    warp(dst, src, o, ((a[0] - o[0]) / src.width, (a[1] - o[1]) / src.width),
-         ((b[0] - o[0]) / src.height, (b[1] - o[1]) / src.height))
+    on_plane(dst, src, P(x, y, z), P(x + w, y, z), P(x, y + d, z))
 
 
-def on_wall_y(dst: Image.Image, P: Iso, src: Image.Image, x: float, y: float, z: float, w: float, h: float) -> None:
-    """Paste onto the vertical plane y = const (back-right wall), top-left at (x, z)."""
-    o, a, b = P(x, y, z), P(x + w, y, z), P(x, y, z - h)
-    warp(dst, src, o, ((a[0] - o[0]) / src.width, (a[1] - o[1]) / src.width),
-         ((b[0] - o[0]) / src.height, (b[1] - o[1]) / src.height))
+def on_wall_y(dst: Image.Image, P: Iso, src: Image.Image, x: float, z: float, w: float) -> None:
+    """Onto the back-right wall (y = 0), top-left at (x, z), w long; height keeps the aspect."""
+    h = w * src.height / src.width
+    on_plane(dst, src, P(x, 0, z), P(x + w, 0, z), P(x, 0, z - h))
 
 
-def on_wall_x(dst: Image.Image, P: Iso, src: Image.Image, x: float, y: float, z: float, w: float, h: float) -> None:
-    """Paste onto the vertical plane x = const (back-left wall), top-left at (y, z)."""
-    o, a, b = P(x, y, z), P(x, y + w, z), P(x, y, z - h)
-    warp(dst, src, o, ((a[0] - o[0]) / src.width, (a[1] - o[1]) / src.width),
-         ((b[0] - o[0]) / src.height, (b[1] - o[1]) / src.height))
+def on_wall_x(dst: Image.Image, P: Iso, src: Image.Image, y: float, z: float, w: float) -> None:
+    """Onto the back-left wall (x = 0). Reading left to right runs toward -y, so it spans y .. y - w."""
+    h = w * src.height / src.width
+    on_plane(dst, src, P(0, y, z), P(0, y - w, z), P(0, y, z - h))
 
 
-def mini_board(px: int, b: chess.Board | None = None, light: str = LIGHT_SQ, dark: str = DARK_SQ) -> Image.Image:
+def mini_board(px: int, b: chess.Board | None = None) -> Image.Image:
     sq = px // 8
     lay = blank(sq * 8, sq * 8)
     d = ImageDraw.Draw(lay)
     for i in range(8):
         for j in range(8):
-            d.rectangle((i * sq, j * sq, i * sq + sq - 1, j * sq + sq - 1), fill=rgb(light if (i + j) % 2 == 0 else dark))
+            d.rectangle((i * sq, j * sq, i * sq + sq - 1, j * sq + sq - 1), fill=rgb(LIGHT_SQ if (i + j) % 2 == 0 else DARK_SQ))
     if b is not None:
         for s, p in b.piece_map().items():
             put(lay, piece(("w" if p.color else "b") + p.symbol().upper(), sq),
@@ -788,28 +791,57 @@ def mini_board(px: int, b: chess.Board | None = None, light: str = LIGHT_SQ, dar
     return lay
 
 
-def figure(im: Image.Image, P: Iso, x: float, y: float, z: float, color: str, facing: str) -> None:
-    """Seated blocky avatar. facing 'x' (toward +x) or '-x', 'y', '-y'. Legs tucked under the table."""
-    body = 0.5
-    # stool
-    box(im, P, x - 0.3, y - 0.3, z, 0.6, 0.6, 0.55, "#3B2A20")
-    box(im, P, x - body / 2, y - 0.2, z + 0.55, body, 0.4, 0.75, color)  # torso
-    box(im, P, x - 0.18, y - 0.18, z + 1.32, 0.36, 0.36, 0.36, mix(color, "#F1D2B0", 0.75))  # head
-    del facing
+def eyes(im: Image.Image, P: Iso, x: float, y: float, z: float, facing: str) -> None:
+    d = ImageDraw.Draw(im)
+    for off in (-0.1, 0.06):
+        if facing == "+x":  # face on the plane x = x + 0.2
+            q = [P(x + 0.201, y + off, z + 0.3), P(x + 0.201, y + off + 0.05, z + 0.3),
+                 P(x + 0.201, y + off + 0.05, z + 0.2), P(x + 0.201, y + off, z + 0.2)]
+        else:  # "+y": face on the plane y = y + 0.2
+            q = [P(x + off, y + 0.201, z + 0.3), P(x + off + 0.05, y + 0.201, z + 0.3),
+                 P(x + off + 0.05, y + 0.201, z + 0.2), P(x + off, y + 0.201, z + 0.2)]
+        d.polygon(q, fill=rgb("#1A1210"))
 
 
-def chess_table(im: Image.Image, P: Iso, x: float, y: float, colors: tuple[str, str], pos: chess.Board | None) -> None:
-    """Table along x; players sit at -x and +x ends (drawn back to front)."""
-    figure(im, P, x - 0.6, y + 0.75, 0, colors[0], "x")  # back player (smaller x+y)
-    box(im, P, x + 0.15, y + 0.15, 0, 1.2, 1.2, 0.85, "#2B1A12")  # pedestal
+def figure(im: Image.Image, P: Iso, x: float, y: float, color: str, facing: str = "+x", seated: bool = True,
+           z: float = 0.0) -> None:
+    """Generic blocky avatar centred on (x, y): stool or legs, torso, two arms, head, hair block.
+    facing '+x' / '-x' (seated players reach toward the board that way) or '+y'. Faces only on visible sides."""
+    skin, dark = mix(color, "#F1D2B0", 0.78), mix(color, "#000000", 0.55)
+    if seated:
+        box(im, P, x - 0.28, y - 0.28, z, 0.56, 0.56, 0.5, "#3B2A20")
+        hip = z + 0.5
+    else:
+        box(im, P, x - 0.12, y - 0.24, z, 0.24, 0.2, 0.7, dark)
+        box(im, P, x - 0.12, y + 0.04, z, 0.24, 0.2, 0.7, dark)
+        hip = z + 0.7
+
+    def arm(ay: float) -> None:
+        if seated:
+            box(im, P, x if facing == "+x" else x - 0.58, ay, hip + 0.4, 0.58, 0.16, 0.16, color)
+        else:
+            box(im, P, x - 0.08, ay, hip + 0.02, 0.16, 0.16, 0.62, color)
+
+    arm(y - 0.46)
+    box(im, P, x - 0.2, y - 0.3, hip, 0.4, 0.6, 0.72, color)
+    arm(y + 0.3)
+    box(im, P, x - 0.2, y - 0.2, hip + 0.72, 0.4, 0.4, 0.4, skin)
+    box(im, P, x - 0.22, y - 0.22, hip + 1.1, 0.44, 0.44, 0.1, dark)
+    if facing in ("+x", "+y"):
+        eyes(im, P, x, y, hip + 0.72, facing)
+
+
+def chess_table(im: Image.Image, P: Iso, x: float, y: float, colors: tuple[str, str], pos: chess.Board) -> None:
+    """Table top spans x..x+1.5, y..y+1.5; players sit at the -x (back) and +x (front) ends."""
+    figure(im, P, x - 0.55, y + 0.75, colors[0], "+x")
+    box(im, P, x + 0.35, y + 0.35, 0, 0.8, 0.8, 0.85, "#2B1A12")
     box(im, P, x, y, 0.85, 1.5, 1.5, 0.14, "#5C3A20")
     on_top(im, P, mini_board(480, pos), x + 0.1, y + 0.1, 0.99, 1.3, 1.3)
-    figure(im, P, x + 2.1, y + 0.75, 0, colors[1], "-x")
+    figure(im, P, x + 2.05, y + 0.75, colors[1], "-x")
 
 
-def neon_text(s: str, size: int, color: str, name: str = ANTON, track: int = 10) -> Image.Image:
-    t = text(s, size, fill=("#FFFFFF", mix(color, "#FFFFFF", 0.4)), name=name, track=track)
-    t = padded(t, size // 2)
+def neon_text(s: str, size: int, color: str, track: int = 10) -> Image.Image:
+    t = padded(text(s, size, fill=("#FFFFFF", mix(color, "#FFFFFF", 0.4)), track=track), size // 2)
     out = blank(*t.size)
     out.alpha_composite(glow(t, color, size * 0.22, 2.5))
     out.alpha_composite(glow(t, color, size * 0.06, 3.0))
@@ -817,7 +849,7 @@ def neon_text(s: str, size: int, color: str, name: str = ANTON, track: int = 10)
     return out
 
 
-def leaderboard_panel(w: int, h: int) -> Image.Image:
+def leaderboard_panel(w: int = 1200, h: int = 860) -> Image.Image:
     lay = blank(w, h, "#1A0F0C")
     d = ImageDraw.Draw(lay)
     d.rectangle((0, 0, w - 1, h - 1), outline=rgb(GOLD), width=14)
@@ -831,57 +863,70 @@ def leaderboard_panel(w: int, h: int) -> Image.Image:
         d.text((80, y), n, font=font(ANTON, 80), fill=rgb([GOLD, "#B8C0C8", "#B4733C", CREAM, CREAM][i]), anchor="lm")
         d.text((180, y), nm, font=font(WORK, 66), fill=rgb(CREAM), anchor="lm")
         d.text((w - 70, y), r, font=font(ANTON, 76), fill=rgb(CREAM), anchor="rm")
-    return lay
+    return with_fx(lay, GOLD, 30, glow_strength=0.8)
 
 
-def puzzle_station(im: Image.Image, P: Iso, x: float, y: float) -> None:
+def puzzle_station(im: Image.Image, P: Iso, x: float, y: float, sign_px: int) -> None:
     box(im, P, x, y, 0, 1.6, 1.6, 0.25, "#3A2C18")
-    box(im, P, x + 0.45, y + 0.45, 0.25, 0.7, 0.7, 1.4, "#2B1A12")
-    box(im, P, x + 0.15, y + 0.15, 1.65, 1.3, 1.3, 0.12, GOLD)
-    pz = board_from(fen="r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4")
-    on_top(im, P, mini_board(480, pz), x + 0.25, y + 0.25, 1.77, 1.1, 1.1)
+    box(im, P, x + 0.5, y + 0.5, 0.25, 0.6, 0.6, 1.0, "#2B1A12")
+    box(im, P, x + 0.15, y + 0.15, 1.25, 1.3, 1.3, 0.12, GOLD)
+    pz = board_from("e4 e5 Bc4 Nc6 Qh5 Nf6")  # mate in one: Qxf7#
+    on_top(im, P, mini_board(480, pz), x + 0.25, y + 0.25, 1.37, 1.1, 1.1)
     sign = blank(900, 260)
     dd = ImageDraw.Draw(sign)
     dd.rounded_rectangle((0, 0, 899, 259), radius=60, fill=rgb(GOLD))
-    dd.text((450, 130), "DAILY PUZZLE", font=font(ANTON, 150), fill=rgb(INK), anchor="mm")
-    sx, sy = P(x + 0.8, y + 0.8, 3.0)
-    put(im, with_fx(sign.resize((540, 156), Image.LANCZOS), GOLD, 22, drop=10, drop_r=10), sx, sy)
-    put(im, emoji("🧩", 150, outline=8), sx + 300, sy - 70)
+    dd.text((450, 132), "DAILY PUZZLE", font=font(ANTON, 150), fill=rgb(INK), anchor="mm")
+    sign = sign.resize((sign_px, sign_px * 260 // 900), Image.LANCZOS)
+    sx, sy = P(x + 0.8, y + 0.8, 2.7)
+    put(im, with_fx(sign, GOLD, sign_px * 0.04, drop=sign_px * 0.02, drop_r=sign_px * 0.02), sx, sy)
+    put(im, emoji("🧩", sign_px * 28 // 100, outline=6), sx + sign_px * 0.55, sy - sign_px * 0.12)
 
 
-def arena(im: Image.Image, P: Iso, x: float, y: float, n: float, ring_color: str = RED) -> None:
-    """Raised ranked platform with a red glow ring and a table in the middle."""
+def post(im: Image.Image, P: Iso, x: float, y: float, color: str) -> None:
+    box(im, P, x, y, 0.4, 0.26, 0.26, 1.7, "#1C0C0C", top=color)
+    lamp = blank(*im.size)
+    cx, cy = P(x + 0.13, y + 0.13, 2.1)
+    ImageDraw.Draw(lamp).ellipse((cx - 30, cy - 30, cx + 30, cy + 30), fill=rgb(color))
+    im.alpha_composite(glow(lamp, color, 40, 2.0))
+
+
+def arena(im: Image.Image, P: Iso, x: float, y: float, n: float, inside, ring: str = RED) -> None:
+    """Raised ranked platform: glow under the edge, lit inner line, corner posts; inside() draws its contents."""
     g = blank(*im.size)
-    dg = ImageDraw.Draw(g)
-    pts = [P(x - 0.4, y - 0.4, 0), P(x + n + 0.4, y - 0.4, 0), P(x + n + 0.4, y + n + 0.4, 0), P(x - 0.4, y + n + 0.4, 0)]
-    dg.polygon(pts, fill=rgb(ring_color, 255))
-    im.alpha_composite(glow(g, ring_color, 60, 1.4))
+    ImageDraw.Draw(g).polygon([P(x - 0.3, y - 0.3), P(x + n + 0.3, y - 0.3), P(x + n + 0.3, y + n + 0.3),
+                               P(x - 0.3, y + n + 0.3)], fill=rgb(ring))
+    im.alpha_composite(glow(g, ring, 70, 1.3))
     box(im, P, x, y, 0, n, n, 0.4, "#2A0E0E", top="#3A1414")
     ln = blank(*im.size)
-    dl = ImageDraw.Draw(ln)
     inner = [P(x + 0.3, y + 0.3, 0.4), P(x + n - 0.3, y + 0.3, 0.4), P(x + n - 0.3, y + n - 0.3, 0.4),
              P(x + 0.3, y + n - 0.3, 0.4)]
-    dl.line(inner + [inner[0]], fill=rgb("#FF4040"), width=14)
+    ImageDraw.Draw(ln).line(inner + [inner[0]], fill=rgb("#FF5050"), width=12)
     im.alpha_composite(glow(ln, "#FF2020", 18, 2.0))
     im.alpha_composite(ln)
-    # four corner pylons with red light
-    for cx, cy in ((x, y), (x + n - 0.4, y), (x, y + n - 0.4), (x + n - 0.4, y + n - 0.4)):
-        box(im, P, cx, cy, 0.4, 0.4, 0.4, 2.2, "#1C0C0C", top="#FF3B3B")
+    for px, py in ((x + 0.05, y + 0.05), (x + n - 0.31, y + 0.05), (x + 0.05, y + n - 0.31)):
+        post(im, P, px, py, ring)
+    inside()
+    post(im, P, x + n - 0.31, y + n - 0.31, ring)
 
 
-def room(im: Image.Image, P: Iso, nx: float, ny: float, wall_h: float, floor_a: str, floor_b: str, wall: str) -> None:
+def room(im: Image.Image, P: Iso, nx: float, ny: float, wall_h: float, floor_a: str, floor_b: str, wall: str,
+         trim: str = "#FFB36B") -> None:
     d = ImageDraw.Draw(im)
-    d.polygon([P(0, 0, 0), P(0, 0, wall_h), P(nx, 0, wall_h), P(nx, 0, 0)], fill=shade(wall, 0.25))  # back-right wall
-    d.polygon([P(0, 0, 0), P(0, 0, wall_h), P(0, ny, wall_h), P(0, ny, 0)], fill=shade(wall, 0.4))  # back-left wall
+    d.polygon([P(0, 0, 0), P(0, 0, wall_h), P(nx, 0, wall_h), P(nx, 0, 0)], fill=shade(wall, 0.2))
+    d.polygon([P(0, 0, 0), P(0, 0, wall_h), P(0, ny, wall_h), P(0, ny, 0)], fill=shade(wall, 0.38))
     for i in range(int(nx)):
         for j in range(int(ny)):
             d.polygon([P(i, j), P(i + 1, j), P(i + 1, j + 1), P(i, j + 1)], fill=rgb(floor_a if (i + j) % 2 else floor_b))
-    # skirting light strip
     ln = blank(*im.size)
-    dl = ImageDraw.Draw(ln)
-    dl.line([P(0, ny, 0.05), P(0, 0, 0.05), P(nx, 0, 0.05)], fill=rgb("#FFB36B"), width=8)
-    im.alpha_composite(glow(ln, "#FF8A3B", 20, 1.5))
+    ImageDraw.Draw(ln).line([P(0, ny, 0.05), P(0, 0, 0.05), P(nx, 0, 0.05)], fill=rgb(trim), width=8)
+    im.alpha_composite(glow(ln, trim, 20, 1.5))
     im.alpha_composite(ln)
+
+
+def draw_sorted(items: list[tuple[float, object]]) -> None:
+    """Painter's algorithm: items are (x + y of the object's centre, draw callback), back to front."""
+    for _, f in sorted(items, key=lambda t: t[0]):
+        f()
 
 
 def concept_tag(im: Image.Image) -> None:
@@ -890,61 +935,60 @@ def concept_tag(im: Image.Image) -> None:
 
 
 def lobby_1() -> None:
-    im = radial(W, H, "#2A1A14", "#0A0706", W / 2, H * 0.45, W * 0.7)
-    P = Iso(W * 0.5, H * 0.13, 150)
-    room(im, P, 14, 12, 5.2, "#2B201A", "#241A15", "#3A2A22")
-    # neon sign on the back-right wall + leaderboard on the back-left wall
-    on_wall_y(im, P, neon_text("iHATECHESS", 300, RED), 1.5, 0, 5.0, 8.5, 2.2)
-    on_wall_x(im, P, leaderboard_panel(1200, 860), 0, 2.2, 4.4, 5.6, 4.0)
-    # logo plaque by the sign
-    on_wall_y(im, P, with_fx(logo(400), "#FFB36B", 18), 10.6, 0, 4.9, 2.2, 2.2)
-    placements = [  # draw back to front (x + y ascending)
-        ("puzzle", 1.0, 8.6), ("table", 3.0, 2.2), ("table", 3.0, 5.2), ("table", 3.0, 8.2), ("arena", 8.0, 4.2),
-    ]
-    sets = [board_from("e4 e5 Nf3 Nc6 Bb5"), board_from("d4 d5 c4 e6 Nc3 Nf6"), board_from("e4 c5 Nf3 d6 d4 cxd4")]
-    palettes = [("#C0392B", "#2E86C1"), ("#27AE60", "#F39C12"), ("#8E44AD", "#16A085")]
-    for i, (kind, x, y) in enumerate(sorted(placements, key=lambda p: p[1] + p[2])):
-        if kind == "table":
-            k = int(y // 3) % 3
-            chess_table(im, P, x, y, palettes[k], sets[k])
-        elif kind == "puzzle":
-            puzzle_station(im, P, x, y)
-        else:
-            arena(im, P, x, y, 4.6)
-            chess_table(im, P, x + 1.55, y + 1.55, ("#E74C3C", "#ECF0F1"), board_from("e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5"))
-            ax, ay = P(x + 2.3, y + 2.3, 4.2)
-            put(im, neon_text("RANKED ARENA", 120, RED, track=6), ax, ay)
+    im = radial(W, H, "#2A1A14", "#0A0706", W / 2, H * 0.45, W * 0.5)
+    P = Iso(1807, 668, 130)
+    room(im, P, 14, 12, 3.6, "#2E221B", "#261C16", "#3A2A22")
+    on_wall_y(im, P, neon_text("iHATECHESS", 300, RED), 1.2, 3.55, 8.6)
+    on_wall_y(im, P, with_fx(logo(400), "#FFB36B", 18), 10.4, 3.3, 2.4)
+    on_wall_x(im, P, leaderboard_panel(), 8.2, 3.3, 4.6)
+    games = [board_from("e4 e5 Nf3 Nc6 Bb5 a6"), board_from("d4 d5 c4 e6 Nc3 Nf6"),
+             board_from("e4 c5 Nf3 d6 d4 cxd4"), board_from("e4 e6 d4 d5 Nc3 Bb4")]
+    pal = [("#C0392B", "#2E86C1"), ("#27AE60", "#F39C12"), ("#8E44AD", "#16A085"), ("#D35400", "#7F8C8D")]
+    tables = [(2.0, 1.4), (2.0, 4.8), (5.6, 1.4), (5.6, 4.8)]
+    items: list[tuple[float, object]] = [
+        (x + y + 1.5, (lambda x=x, y=y, k=k: chess_table(im, P, x, y, pal[k], games[k])))
+        for k, (x, y) in enumerate(tables)]
+    items.append((2.0 + 8.8 + 1.6, lambda: puzzle_station(im, P, 2.0, 8.8, 520)))
+    ax, ay, n = 8.6, 4.6, 4.2
+    items.append((ax + ay + n, lambda: arena(im, P, ax, ay, n, lambda: chess_table(
+        im, P, ax + n / 2 - 0.75, ay + n / 2 - 0.75, ("#E74C3C", "#ECF0F1"), board_from("e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5")))))
+    for x, y, c, f in ((6.4, 9.0, "#3498DB", "+y"), (7.4, 10.4, "#E67E22", "+x"), (11.8, 1.8, "#1ABC9C", "+y")):
+        items.append((x + y, lambda x=x, y=y, c=c, f=f: figure(im, P, x, y, c, f, seated=False)))
+    draw_sorted(items)
+    put(im, neon_text("RANKED ARENA", 120, RED, track=6), *P(ax + n / 2, ay + n / 2, 3.3))
     concept_tag(im)
-    put(im, text("LOBBY CONCEPT", 120, fill=("#FFFFFF", CREAM), stroke=10, drop=8, track=4), 110, 110, center=False)
-    vignette(im, 140)
+    put(im, text("LOBBY CONCEPT", 120, fill=("#FFFFFF", CREAM), stroke=10, drop=8, track=4), 110, H - 300, center=False)
+    vignette(im, 120)
     save(im, "lobby_concept_1.png", (1920, 1080))
 
 
 def lobby_2() -> None:
-    """Night variant, closer camera on the ranked arena with spectator steps."""
-    im = radial(W, H, "#2A0C10", "#060304", W * 0.55, H * 0.5, W * 0.7)
-    P = Iso(W * 0.42, H * 0.02, 210)
-    room(im, P, 11, 9, 4.6, "#1E1416", "#191113", "#2A1A1E")
-    on_wall_y(im, P, neon_text("iHATECHESS", 300, BRILLIANT), 2.0, 0, 4.4, 7.0, 1.8)
-    on_wall_x(im, P, leaderboard_panel(1200, 860), 0, 1.0, 3.9, 4.3, 3.1)
-    # spectator steps along the back-right wall
-    for k in range(3):
-        box(im, P, 1.5, 0.2 + k * 0.6, 0, 8.5, 0.6, 1.2 - k * 0.4, "#2B1A1E")
-    for i, xx in enumerate((2.2, 3.6, 5.0, 6.4, 7.8, 9.2)):
-        col = ["#E67E22", "#3498DB", "#9B59B6", "#1ABC9C", "#E74C3C", "#F1C40F"][i]
-        bx, by, bz = xx, 0.35 + (i % 2) * 0.6, 1.2 - (i % 2) * 0.4
-        box(im, P, bx - 0.25, by - 0.2, bz, 0.5, 0.4, 0.75, col)
-        box(im, P, bx - 0.18, by - 0.18, bz + 0.75, 0.36, 0.36, 0.36, mix(col, "#F1D2B0", 0.75))
-    arena(im, P, 3.0, 2.8, 4.4)
-    chess_table(im, P, 4.45, 4.25, ("#E74C3C", "#ECF0F1"), board_from("e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Nxd5 Nxf7"))
-    ax, ay = P(5.2, 5.0, 3.6)
-    put(im, neon_text("RANKED", 170, RED, track=10), ax, ay)
-    put(im, emoji("😰", 130, outline=6), *P(5.2, 5.0, 2.4))
-    puzzle_station(im, P, 1.0, 7.0)
+    """Closer camera on the ranked arena: spectator stands on the left, neon sign on the right wall."""
+    im = radial(W, H, "#2A0C10", "#060304", W * 0.55, H * 0.5, W * 0.5)
+    P = Iso(1838, 500, 190)
+    room(im, P, 11, 10, 3.6, "#21161A", "#1A1114", "#2A1A1E", trim="#FF5A6A")
+    on_wall_y(im, P, neon_text("iHATECHESS", 300, BRILLIANT), 2.3, 3.0, 7.2)
+    on_wall_x(im, P, with_fx(logo(400), BRILLIANT, 18), 9.6, 3.4, 1.4)
+    crowd = ["#E67E22", "#3498DB", "#9B59B6", "#1ABC9C", "#E74C3C", "#F1C40F", "#ECF0F1", "#2ECC71"]
+    for k, (sx, sh) in enumerate(((0.0, 1.2), (0.7, 0.8), (1.4, 0.4))):  # three steps, back to front
+        box(im, P, sx, 1.0, 0, 0.7, 8.0, sh, "#2B1A1E", top="#3A2428")
+        for j, yy in enumerate((1.6, 2.9, 4.2, 5.5, 6.8, 8.1)):
+            if (j + k) % 3 != 2:
+                figure(im, P, sx + 0.35, yy + 0.3 * (k % 2), crowd[(j + 3 * k) % len(crowd)], "+x", seated=False, z=sh)
+    ax, ay, n = 3.6, 2.6, 4.4
+    tx, ty = ax + n / 2 - 0.75, ay + n / 2 - 0.75
+    arena(im, P, ax, ay, n, lambda: chess_table(im, P, tx, ty, ("#E74C3C", "#ECF0F1"),
+                                                board_from("e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Nxd5 Nxf7")))
+    puzzle_station(im, P, 8.4, 7.0, 600)
+    put(im, neon_text("RANKED", 170, RED, track=10), *P(ax + n / 2, ay + n / 2, 3.4))
+    hx, hy = P(tx - 0.55, ty + 0.75, 2.3)
+    put(im, emoji("😰", 130, outline=6), hx, hy)
+    fx, fy = P(tx + 2.05, ty + 0.75, 2.3)
+    put(im, badge("!!", BRILLIANT, 120), fx, fy)
     concept_tag(im)
-    put(im, text("RANKED ARENA CONCEPT", 120, fill=("#FFFFFF", CREAM), stroke=10, drop=8, track=4), 110, H - 280,
+    put(im, text("RANKED ARENA CONCEPT", 120, fill=("#FFFFFF", CREAM), stroke=10, drop=8, track=4), 110, H - 300,
         center=False)
-    vignette(im, 150)
+    vignette(im, 130)
     save(im, "lobby_concept_2.png", (1920, 1080))
 
 

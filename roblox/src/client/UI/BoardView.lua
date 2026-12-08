@@ -229,6 +229,9 @@ function BoardView:setPosition(fen, last, animate)
 			keep[sq] = l
 			if not animate then
 				l.gui.Rotation = 0 -- undo a checkmate topple
+				l.gui.Position = self:pos(sq)
+			elseif l.gui.Position ~= self:pos(sq) then -- a dropped piece the server put back
+				Kit.tween(l.gui, glide, { Position = self:pos(sq) })
 			end
 		else
 			table.insert(strays, { sq = sq, l = l })
