@@ -96,9 +96,12 @@ def with_fx(layer: Image.Image, glow_color: str | None = None, glow_r: float = 0
 
 
 def radial(w: int, h: int, inner: str, outer: str, cx: float, cy: float, r: float) -> Image.Image:
-    g = Image.radial_gradient("L").resize((int(2 * r), int(2 * r)), Image.BICUBIC)
-    mask = Image.new("L", (w, h), 255)
-    mask.paste(g, (int(cx - r), int(cy - r)))
+    # radial_gradient is 128 at its edge midpoints; double it so it reaches 255 smoothly (no seam)
+    k = 8  # built at 1/8 size and upscaled; a gradient loses nothing
+    g = Image.radial_gradient("L").point(lambda v: min(255, v * 2)).resize((int(4 * r / k),) * 2, Image.BICUBIC)
+    small = Image.new("L", (w // k, h // k), 255)
+    small.paste(g, (int((cx - 2 * r) / k), int((cy - 2 * r) / k)))
+    mask = small.resize((w, h), Image.BICUBIC)
     return Image.composite(blank(w, h, outer), blank(w, h, inner), mask)
 
 
@@ -215,7 +218,7 @@ def badge(sym: str, color: str, px: int, ring: bool = True) -> Image.Image:
     else:
         f = font(WORK, int(px * (0.5 if len(sym) > 1 else 0.62)))
         d.text((px / 2, px / 2 + px * 0.02), sym, font=f, fill=rgb("#FFFFFF"), anchor="mm",
-               stroke_width=max(1, px // 40), stroke_fill=rgb("#FFFFFF"))
+               stroke_width=px // 40 if px >= 120 else 0, stroke_fill=rgb("#FFFFFF"))
     return with_fx(lay, drop=px * 0.05, drop_r=px * 0.05)
 
 
@@ -291,7 +294,7 @@ def board_image(board: chess.Board, sq: int, *, tint: dict[str, str] | None = No
     for name, (ch, scale) in (emojis or {}).items():
         x, y = centre(chess.parse_square(name))
         e = emoji(ch, int(sq * scale), outline=max(2, sq // 30))
-        put(im, e, x + sq * 0.05, y - sq * 0.42 - e.height * 0.36)
+        put(im, e, x - sq * 0.1, y - sq * 0.42 - e.height * 0.36)
     return im
 
 
@@ -507,13 +510,13 @@ def thumb_blunder() -> None:
     im = thumb_bg("#7A0F12", "#0B0303", W * 0.68, H * 0.5)
     b = board_from("e4 e5 Qh5 Nc6 Qxe5+")
     bi = board_image(b, 200, tint={"h5": BLUNDER, "e5": BLUNDER}, glows={"e5": "#FF2A2A"},
-                     badges={"e5": ("??", BLUNDER)}, arrows=[("c6", "e5", "#FF4D4D")], emojis={"e5": ("😭", 1.1)})
+                     badges={"e5": ("??", BLUNDER)}, arrows=[("c6", "e5", "#FF4D4D")], emojis={"e5": ("😭", 1.35)})
     place_board(im, bi, W * 0.71, H * 0.53, 5)
-    put(im, text("BLUNDER", 600, fill=("#FFFFFF", "#FFD1CF"), stroke=32, glow_color=BLUNDER, glow_r=60,
-                 drop=28, angle=-5), W * 0.255, H * 0.38)
-    put(im, emoji("💀", 380, outline=14).rotate(8, Image.BICUBIC, expand=True), W * 0.33, H * 0.73)
-    put(im, badge("??", BLUNDER, 300), W * 0.12, H * 0.72)
-    put(im, text("SHE WAS FREE", 150, fill=(CREAM, "#E9C98E"), stroke=14, drop=12, angle=-5, track=8), W * 0.22, H * 0.9)
+    put(im, text("BLUNDER", 520, fill=("#FFFFFF", "#FFD1CF"), stroke=30, glow_color=BLUNDER, glow_r=60,
+                 drop=28, angle=-5), W * 0.245, H * 0.38)
+    put(im, emoji("💀", 380, outline=14).rotate(8, Image.BICUBIC, expand=True), W * 0.19, H * 0.72)
+    put(im, badge("??", BLUNDER, 280), W * 0.36, H * 0.7)
+    put(im, text("SHE WAS FREE", 150, fill=(CREAM, "#E9C98E"), stroke=14, drop=12, angle=-5, track=8), W * 0.25, H * 0.92)
     vignette(im, 170)
     save(im, "thumb_2.png", (1920, 1080))
 
@@ -521,7 +524,7 @@ def thumb_blunder() -> None:
 def thumb_fork() -> None:
     im = thumb_bg("#2E4E73", "#05070C", W * 0.66, H * 0.5)
     b = chess.Board("2q2rk1/pp2Nppp/2r5/8/8/4B3/PPP2PPP/3R2K1 b - - 0 20")
-    bi = board_image(b, 200, tint={"e7": GOLD, "c8": GREAT, "c6": GREAT, "g8": GREAT}, glows={"e7": GOLD},
+    bi = board_image(b, 200, tint={"e7": GOLD, "c8": "#E8604C", "c6": "#E8604C", "g8": "#E8604C"}, glows={"e7": GOLD},
                      arrows=[("e7", "c8", GOLD), ("e7", "c6", GOLD), ("e7", "g8", GOLD)],
                      badges={"e7": ("!", GREAT)},
                      emojis={"c8": ("😰", 0.95), "c6": ("😰", 0.95), "g8": ("😰", 0.95)})
@@ -596,7 +599,7 @@ def mock_board(sq: int) -> Image.Image:
     b = board_from(MOCK_LINE)
     return board_image(b, sq, tint={"g5": "#E7C64A", "f7": BRILLIANT}, glows={"f7": BRILLIANT},
                        arrows=[("f7", "d8", BRILLIANT), ("f7", "h8", BRILLIANT)], badges={"f7": ("!!", BRILLIANT)},
-                       emojis={"d8": ("😰", 0.78), "h8": ("😰", 0.78)}, coords=True, frame=int(sq * 0.12),
+                       emojis={"d8": ("😰", 0.7), "h8": ("😰", 0.7)}, coords=True, frame=int(sq * 0.12),
                        margin=int(sq * 0.6))
 
 
@@ -639,17 +642,17 @@ def mockup_portrait() -> None:
     put(im, sparkle_button(150), w - 320, 210)
     put(im, icon_button(150, "gear"), w - 140, 210)
     pad = 60
-    put(im, player_card(w - 2 * pad, 300, "KnightmareXD", ("Diamond", "#8FB8FF"), "1931", "4:51", True,
-                        "#E0B04A", "#3A2C18"), pad, 420, center=False)
-    sq = 250
+    put(im, player_card(w - 2 * pad, 290, "KnightmareXD", ("Diamond", "#8FB8FF"), "1931", "4:51", True,
+                        "#E0B04A", "#3A2C18"), pad, 370, center=False)
+    sq = 240
     bi = mock_board(sq)
-    by = 780 + 4 * sq  # board centre y
+    by = 820 + 4 * sq  # board centre y
     put(im, bi, w / 2, by)
-    put(im, fork_banner(1560, 220), w / 2, by - 4 * sq - 10)
-    put(im, player_card(w - 2 * pad, 300, "pawnstorm_99  (you)", ("Silver", "#B8C0C8"), "1042", "5:07", False,
-                        "#6E7C8C", "#2B3440"), pad, by + 4 * sq + 120, center=False)
+    put(im, fork_banner(1560, 210), w / 2, by + 1.5 * sq)  # over the empty third rank
+    put(im, player_card(w - 2 * pad, 290, "pawnstorm_99  (you)", ("Silver", "#B8C0C8"), "1042", "5:07", False,
+                        "#6E7C8C", "#2B3440"), pad, by + 4 * sq + 70, center=False)
     # move strip
-    y = by + 4 * sq + 500
+    y = by + 4 * sq + 440
     d.text((pad, y), "MOVES", font=font(WORK, 52), fill=rgb(MUTED), anchor="ls")
     sans = MOCK_LINE.split()
     x, row = pad, y + 40
@@ -663,7 +666,7 @@ def mockup_portrait() -> None:
     labels = (("Resign", "flag"), ("Draw", "half"), ("Chat", "chat"), ("Emote", "emote"))
     bw = (w - 2 * pad - 3 * 40) / 4
     for i, (lab, kind) in enumerate(labels):
-        put(im, action_button(int(bw), 230, lab, kind), pad + i * (bw + 40), h - 330, center=False)
+        put(im, action_button(int(bw), 220, lab, kind), pad + i * (bw + 40), h - 290, center=False)
     save(im, "mockup_match.png", (1080, 1920))
 
 
@@ -674,11 +677,8 @@ def mockup_wide() -> None:
     bi = mock_board(sq)
     bx, by = 140 + 4 * sq + 80, H / 2 + 40
     put(im, bi, bx, by)
-    put(im, fork_banner(1500, 210), bx, by - 4 * sq - 20)
-    # left rail
+    put(im, fork_banner(1500, 200), bx, by + 1.5 * sq)  # over the empty third rank
     put(im, icon_button(130, "back"), 110, 130)
-    put(im, sparkle_button(130), 110, H - 290)
-    d.text((110, H - 190), "FX ON", font=font(WORK, 40), fill=rgb(BRILLIANT), anchor="mm")
     # right panel
     px0, pw = 2240, W - 2240 - 100
     d.text((px0, 150), "RANKED", font=font(ANTON, 120), fill=rgb(CREAM), anchor="lm")
@@ -687,12 +687,12 @@ def mockup_wide() -> None:
     put(im, icon_button(130, "gear"), W - 110 - 10, 150)
     put(im, player_card(pw, 280, "KnightmareXD", ("Diamond", "#8FB8FF"), "1931", "4:51", True, "#E0B04A", "#3A2C18"),
         px0, 270, center=False)
-    ml_top, ml_h = 600, 1080
+    ml_top, ml_h = 600, 900
     d.rounded_rectangle((px0, ml_top, px0 + pw, ml_top + ml_h), radius=50, fill=rgb(PANEL))
     d.text((px0 + 60, ml_top + 90), "MOVES", font=font(WORK, 52), fill=rgb(MUTED), anchor="ls")
     d.text((px0 + pw - 60, ml_top + 90), "Two Knights: Fried Liver", font=font(WORK, 46), fill=rgb(MUTED), anchor="rs")
     sans = MOCK_LINE.split()
-    rh = 140
+    rh = 120
     for r in range((len(sans) + 1) // 2):
         y = ml_top + 140 + r * rh
         if r % 2:
@@ -709,7 +709,7 @@ def mockup_wide() -> None:
             put(im, badge(g[0], g[1], 80, ring=False), x + 45, y + rh / 2 - 5)
             d.text((x + 110, y + rh / 2 - 5), sans[i], font=font(WORK, 64), fill=rgb(CREAM), anchor="lm")
     put(im, player_card(pw, 280, "pawnstorm_99  (you)", ("Silver", "#B8C0C8"), "1042", "5:07", False, "#6E7C8C",
-                        "#2B3440"), px0, ml_top + ml_h + 60, center=False)
+                        "#2B3440"), px0, ml_top + ml_h + 50, center=False)
     labels = (("Resign", "flag"), ("Draw", "half"), ("Chat", "chat"), ("Emote", "emote"))
     bw = (pw - 3 * 36) / 4
     for i, (lab, kind) in enumerate(labels):

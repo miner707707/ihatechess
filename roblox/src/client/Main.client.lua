@@ -102,7 +102,7 @@ local gui = Kit.new("ScreenGui", {
 	Parent = player:WaitForChild("PlayerGui"),
 })
 app.gui = gui
-local root = Kit.frame(gui, { Name = "Root", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Kit.C.bg })
+local root = Kit.frame(gui, { Name = "Root", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1) }) -- gradient below colours it
 app.root = root
 local uiScale = Kit.new("UIScale", { Parent = root })
 Kit.new("UIGradient", {
