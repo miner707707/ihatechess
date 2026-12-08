@@ -66,7 +66,7 @@ function MatchService.isBusy(userId)
 end
 
 local function who(side)
-	return { name = side.name, rating = side.rating, userId = side.userId or 0, title = side.title or "" }
+	return { name = side.name, rating = side.rating, userId = side.userId or 0, title = side.title or "", ai = side.ai and true or nil }
 end
 
 local function audience(match)
