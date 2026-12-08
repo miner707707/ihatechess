@@ -90,6 +90,7 @@ Net.on = function(kind, fn)
 		if DataService.get(player) then
 			return fn(player, p)
 		end
+		Net.toast(player, "Still loading your profile...")
 	end)
 end
 Net.on("queue", Matchmaking.join)

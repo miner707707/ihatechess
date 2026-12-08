@@ -41,18 +41,52 @@ local function pendingKey(userId)
 	return "pending_" .. tostring(userId)
 end
 
--- Applies and clears results queued while another server held the profile.
+-- Applies results queued while another server held the profile. Each has a unique pid, and the
+-- profile remembers applied pids, so a crash at any point never loses or double-applies one.
+-- The queue is pruned only after the profile with those pids has been saved.
 local function applyPending(userId, profile)
-	local ok, list = pcall(store.RemoveAsync, store, pendingKey(userId))
+	local ok, list = pcall(store.GetAsync, store, pendingKey(userId))
 	if not ok then
 		warn("[Data] pending " .. userId .. ": " .. tostring(list))
-		return
+		return false
 	end
-	if type(list) == "table" then
-		for _, r in ipairs(list) do
+	profile.appliedPending = profile.appliedPending or {}
+	local done = {}
+	for _, pid in ipairs(profile.appliedPending) do
+		done[pid] = true
+	end
+	local any = false
+	for _, r in ipairs(type(list) == "table" and list or {}) do
+		if r.pid and not done[r.pid] then
+			done[r.pid] = true
 			Progression.applyResult(profile, r, os.time())
+			table.insert(profile.appliedPending, r.pid)
+			any = true
 		end
 	end
+	while #profile.appliedPending > 50 do
+		table.remove(profile.appliedPending, 1)
+	end
+	return any or (type(list) == "table" and #list > 0)
+end
+
+local function prunePending(userId, profile)
+	local done = {}
+	for _, pid in ipairs(profile.appliedPending or {}) do
+		done[pid] = true
+	end
+	pcall(store.UpdateAsync, store, pendingKey(userId), function(list)
+		if type(list) ~= "table" then
+			return nil
+		end
+		local keep = {}
+		for _, r in ipairs(list) do
+			if r.pid and not done[r.pid] then
+				table.insert(keep, r)
+			end
+		end
+		return keep
+	end)
 end
 
 function DataService.init()
@@ -125,11 +159,16 @@ function DataService.load(player)
 	if player.Parent ~= Players then
 		return nil -- left while loading; the lock expires on its own
 	end
-	if store and not noSave[userId] then
-		applyPending(userId, profile)
-	end
+	local hadPending = store and not noSave[userId] and applyPending(userId, profile)
 	Progression.rollover(profile, os.time())
 	profiles[userId] = profile
+	if hadPending then
+		task.spawn(function()
+			if DataService.save(userId, false) then
+				prunePending(userId, profile)
+			end
+		end)
+	end
 	return profile
 end
 

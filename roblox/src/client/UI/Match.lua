@@ -262,7 +262,8 @@ end
 -- p: matchStart {id, white, black, fen, tc, color, ranked, mode, spectator, clocks?}
 function Match:start(p)
 	local app = self.app
-	if self.id and p.id == self.id and not self.over and p.fen then
+	local last = self.hist and self.hist[#self.hist]
+	if self.id and p.id == self.id and not self.over and p.fen and last and last.fen == p.fen then
 		-- Resync of the game we are in: reset board and clocks only.
 		if p.clocks then
 			self.clocks = { w = tonumber(p.clocks.w) or self.clocks.w, b = tonumber(p.clocks.b) or self.clocks.b }

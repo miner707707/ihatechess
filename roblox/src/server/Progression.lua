@@ -46,6 +46,7 @@ function Progression.newProfile()
 		season = 0, seasonXp = 0,
 		settings = copy(Config.DefaultSettings),
 		receipts = {}, -- processed Robux receipt ids (unused while product ids are 0)
+		appliedPending = {}, -- pids of queued results already applied (DataService pending queue)
 	}
 end
 

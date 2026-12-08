@@ -22,6 +22,7 @@ Totals: 69 specs pass, 0 fail, on a Lua 5.1 interpreter (not Luau). All 30 Lua f
 - Integration review: 2 bugs and 6 risks. Fixed: stale place file, negative Studio test UserIds rejected, ~14s load delay in Studio, tests slowing every Play, move list wiped on resync, client clock ticking for the bot, "Rush over" popup after Exit, lobby table stuck when a game cannot start.
 
 ## Known gaps (not fixed)
+- A result queued for a player who is on another server is applied when they next join, not straight away. The game stats (forks, brilliants) of that game are not queued.
 - Server shutdown does not settle games in progress.
 - `DataService.save` can overwrite newer data if this server's lock went stale (autosave stalled 6+ minutes).
 - Friend and lobby games pay the same coins/XP as AI games (only very short games are blocked).

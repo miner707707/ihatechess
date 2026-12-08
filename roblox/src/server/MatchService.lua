@@ -217,6 +217,7 @@ local function settle(match)
 				local r = {
 					result = outcome(c), ranked = match.ranked, ratingDelta = ratings[c] and ratings[c].delta,
 					opponent = match.side[OTHER[c]].name, pgn = pgn, mode = match.mode,
+					pid = game.JobId .. ":" .. tostring(match.id) .. ":" .. c, -- unique id for the pending queue
 				}
 				local ok, profile = deps.DataService.update(s.userId, function(p)
 					out = Progression.applyResult(p, r, os.time())
