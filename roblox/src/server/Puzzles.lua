@@ -15,7 +15,7 @@ local deps -- {Net, DataService, onProfile(player, out)}
 local sessions = {} -- [userId] = {kind, index, pos, step, strikes, score, deadline}
 
 function Puzzles.dailyIndex(now)
-	return math.floor(now / 86400) % #DATA + 1
+	return Progression.day(now) % #DATA + 1
 end
 
 local function timeLeft(s)

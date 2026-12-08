@@ -17,7 +17,7 @@ local CHALLENGE_TTL = 60 -- seconds a friend challenge stays answerable
 local TICK = 0.1 -- flag / abort / disconnect check interval
 
 local MatchService = {}
-local deps -- {Net, DataService, onProfile(player, out)}
+local deps -- see MatchService.init
 local matches = {} -- [id] = match
 local byUser = {} -- [userId] = id of the player's latest match (playing or just ended)
 local watching = {} -- [userId] = id of the match a spectator watches
@@ -272,11 +272,10 @@ local function finish(match, result, reason)
 	if match.status ~= "playing" then
 		return
 	end
+	match.clocks = clocksNow(match) -- before the status change, while the clock still runs
 	match.status = "ended"
 	match.result, match.reason = result, reason
-	match.clocks = clocksNow(match)
 	match.endedAt = os.clock()
-	match.queue = match.ranked and match.queue or {}
 	task.spawn(settle, match)
 end
 
@@ -421,6 +420,9 @@ function MatchService.create(opts)
 					old.spectators[p.UserId] = nil
 				end
 				watching[p.UserId] = nil
+			end
+			if deps.onMatchStart then
+				deps.onMatchStart(p)
 			end
 			sendStart(match, p, c)
 		end
@@ -683,7 +685,7 @@ local function tick()
 	end
 end
 
--- d = {Net, DataService, Leaderboard, onProfile = function(player, out)}
+-- d = {Net, DataService, Leaderboard, onProfile = function(player, out), onMatchStart = function(player)}
 function MatchService.init(d)
 	deps = d
 	task.spawn(function()

@@ -30,9 +30,10 @@ return function(t)
 		t.eq(Progression.season(P.seasonEpoch + P.seasonLengthDays * DAY), 2)
 	end)
 
-	t.test("date key is the UTC date", function()
-		t.eq(Progression.dateKey(0), "1970-01-01")
-		t.eq(Progression.dateKey(P.seasonEpoch), "2025-12-08")
+	t.test("day number is the UTC day", function()
+		t.eq(Progression.day(0), 0)
+		t.eq(Progression.day(DAY - 1), 0)
+		t.eq(Progression.day(P.seasonEpoch), 20430) -- 2025-12-08
 	end)
 
 	t.test("a ranked win adds games, wins, streak, xp, coins and rating", function()
@@ -114,7 +115,7 @@ return function(t)
 		t.eq(p.daily.puzzleDone, true)
 		Progression.rollover(p, NOW + DAY)
 		t.eq(p.daily.puzzleDone, false)
-		t.eq(p.daily.date, Progression.dateKey(NOW + DAY))
+		t.eq(p.daily.day, Progression.day(NOW + DAY))
 		t.eq(#p.daily.challenges, 3)
 	end)
 

@@ -43,7 +43,7 @@ function Progression.newProfile()
 		equipped = copy(Config.DefaultEquip),
 		owned = {}, -- [itemId] = true; price-0 items are always owned
 		history = {}, -- newest first: {opponent, result, delta, pgn, mode, time}
-		daily = { date = "", puzzleDone = false, puzzleFailed = false, challenges = {} },
+		daily = { day = -1, puzzleDone = false, puzzleFailed = false, challenges = {} },
 		season = 0, seasonXp = 0,
 		settings = copy(Config.DefaultSettings),
 		receipts = {}, -- processed Robux receipt ids (unused while product ids are 0)
@@ -74,9 +74,9 @@ function Progression.season(now)
 	return math.floor((now - P.seasonEpoch) / (P.seasonLengthDays * DAY)) + 1
 end
 
-function Progression.dateKey(now)
-	local d = os.date("!*t", now)
-	return string.format("%04d-%02d-%02d", d.year, d.month, d.day)
+-- UTC day number (days since 1970-01-01): the key for dailies and the daily puzzle.
+function Progression.day(now)
+	return math.floor(now / DAY)
 end
 
 function Progression.challengeDef(id)
@@ -90,7 +90,7 @@ end
 
 -- 3 distinct challenges, deterministic from the UTC day number (Park-Miller LCG).
 function Progression.dailyChallenges(now)
-	local s = math.floor(now / DAY) % 2147483646 + 1
+	local s = Progression.day(now) % 2147483646 + 1
 	local picks, used = {}, {}
 	while #picks < 3 do
 		s = (s * 16807) % 2147483647
@@ -105,13 +105,13 @@ end
 
 -- New UTC day resets dailies; new season resets season XP.
 function Progression.rollover(profile, now)
-	local date = Progression.dateKey(now)
-	if profile.daily.date ~= date then
+	local day = Progression.day(now)
+	if profile.daily.day ~= day then
 		local list = {}
 		for _, c in ipairs(Progression.dailyChallenges(now)) do
 			list[#list + 1] = { id = c.id, progress = 0, done = false }
 		end
-		profile.daily = { date = date, puzzleDone = false, puzzleFailed = false, challenges = list }
+		profile.daily = { day = day, puzzleDone = false, puzzleFailed = false, challenges = list }
 	end
 	local season = Progression.season(now)
 	if profile.season ~= season then
