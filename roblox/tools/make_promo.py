@@ -890,8 +890,10 @@ def post(im: Image.Image, P: Iso, x: float, y: float, color: str) -> None:
     im.alpha_composite(glow(lamp, color, 40, 2.0))
 
 
-def arena(im: Image.Image, P: Iso, x: float, y: float, n: float, inside, ring: str = RED) -> None:
-    """Raised ranked platform: glow under the edge, lit inner line, corner posts; inside() draws its contents."""
+def arena(im: Image.Image, P: Iso, x: float, y: float, n: float, inside, ring: str = RED,
+          label: str = "RANKED") -> None:
+    """Raised ranked platform: glow under the edge, lit inner line, a neon floor decal along the front-left strip,
+    corner posts; inside() draws its contents (a table centred on the platform)."""
     g = blank(*im.size)
     ImageDraw.Draw(g).polygon([P(x - 0.3, y - 0.3), P(x + n + 0.3, y - 0.3), P(x + n + 0.3, y + n + 0.3),
                                P(x - 0.3, y + n + 0.3)], fill=rgb(ring))
@@ -903,6 +905,9 @@ def arena(im: Image.Image, P: Iso, x: float, y: float, n: float, inside, ring: s
     ImageDraw.Draw(ln).line(inner + [inner[0]], fill=rgb("#FF5050"), width=12)
     im.alpha_composite(glow(ln, "#FF2020", 18, 2.0))
     im.alpha_composite(ln)
+    decal = neon_text(label, 200, ring, track=14)
+    dw = n - 0.9
+    on_top(im, P, decal, x + 0.45, y + n - 0.35 - dw * decal.height / decal.width, 0.41, dw, dw * decal.height / decal.width)
     for px, py in ((x + 0.05, y + 0.05), (x + n - 0.31, y + 0.05), (x + 0.05, y + n - 0.31)):
         post(im, P, px, py, ring)
     inside()
@@ -936,26 +941,25 @@ def concept_tag(im: Image.Image) -> None:
 
 def lobby_1() -> None:
     im = radial(W, H, "#2A1A14", "#0A0706", W / 2, H * 0.45, W * 0.5)
-    P = Iso(1807, 668, 130)
-    room(im, P, 14, 12, 3.6, "#2E221B", "#261C16", "#3A2A22")
-    on_wall_y(im, P, neon_text("iHATECHESS", 300, RED), 1.2, 3.55, 8.6)
-    on_wall_y(im, P, with_fx(logo(400), "#FFB36B", 18), 10.4, 3.3, 2.4)
-    on_wall_x(im, P, leaderboard_panel(), 8.2, 3.3, 4.6)
+    P = Iso(1790, 620, 150)
+    room(im, P, 13, 11, 3.4, "#2E221B", "#261C16", "#3A2A22")
+    on_wall_y(im, P, neon_text("iHATECHESS", 300, RED), 1.2, 3.4, 8.4)
+    on_wall_y(im, P, with_fx(logo(400), "#FFB36B", 18), 10.0, 3.2, 2.3)
+    on_wall_x(im, P, leaderboard_panel(), 8.0, 3.2, 4.6)
     games = [board_from("e4 e5 Nf3 Nc6 Bb5 a6"), board_from("d4 d5 c4 e6 Nc3 Nf6"),
              board_from("e4 c5 Nf3 d6 d4 cxd4"), board_from("e4 e6 d4 d5 Nc3 Bb4")]
     pal = [("#C0392B", "#2E86C1"), ("#27AE60", "#F39C12"), ("#8E44AD", "#16A085"), ("#D35400", "#7F8C8D")]
-    tables = [(2.0, 1.4), (2.0, 4.8), (5.6, 1.4), (5.6, 4.8)]
+    tables = [(1.8, 1.2), (1.8, 4.4), (5.0, 1.2), (5.0, 4.4)]
     items: list[tuple[float, object]] = [
         (x + y + 1.5, (lambda x=x, y=y, k=k: chess_table(im, P, x, y, pal[k], games[k])))
         for k, (x, y) in enumerate(tables)]
-    items.append((2.0 + 8.8 + 1.6, lambda: puzzle_station(im, P, 2.0, 8.8, 520)))
-    ax, ay, n = 8.6, 4.6, 4.2
+    items.append((1.8 + 7.8 + 1.6, lambda: puzzle_station(im, P, 1.8, 7.8, 560)))
+    ax, ay, n = 8.2, 3.8, 4.0
     items.append((ax + ay + n, lambda: arena(im, P, ax, ay, n, lambda: chess_table(
         im, P, ax + n / 2 - 0.75, ay + n / 2 - 0.75, ("#E74C3C", "#ECF0F1"), board_from("e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5")))))
-    for x, y, c, f in ((6.4, 9.0, "#3498DB", "+y"), (7.4, 10.4, "#E67E22", "+x"), (11.8, 1.8, "#1ABC9C", "+y")):
+    for x, y, c, f in ((5.4, 8.4, "#3498DB", "+y"), (6.5, 9.4, "#E67E22", "+x"), (11.4, 1.5, "#1ABC9C", "+y")):
         items.append((x + y, lambda x=x, y=y, c=c, f=f: figure(im, P, x, y, c, f, seated=False)))
     draw_sorted(items)
-    put(im, neon_text("RANKED ARENA", 120, RED, track=6), *P(ax + n / 2, ay + n / 2, 3.3))
     concept_tag(im)
     put(im, text("LOBBY CONCEPT", 120, fill=("#FFFFFF", CREAM), stroke=10, drop=8, track=4), 110, H - 300, center=False)
     vignette(im, 120)
@@ -979,8 +983,7 @@ def lobby_2() -> None:
     tx, ty = ax + n / 2 - 0.75, ay + n / 2 - 0.75
     arena(im, P, ax, ay, n, lambda: chess_table(im, P, tx, ty, ("#E74C3C", "#ECF0F1"),
                                                 board_from("e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Nxd5 Nxf7")))
-    puzzle_station(im, P, 8.4, 7.0, 600)
-    put(im, neon_text("RANKED", 170, RED, track=10), *P(ax + n / 2, ay + n / 2, 3.4))
+    puzzle_station(im, P, 8.9, 3.4, 600)
     hx, hy = P(tx - 0.55, ty + 0.75, 2.3)
     put(im, emoji("😰", 130, outline=6), hx, hy)
     fx, fy = P(tx + 2.05, ty + 0.75, 2.3)
