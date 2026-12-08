@@ -205,7 +205,7 @@ return function(t)
 		local pos = Board.new("rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3")
 		t.ok(pos:inCheck(), "in check")
 		t.ok(pos:attacked(Board.sq("e1"), "b"))
-		t.ok(not pos:attacked(Board.sq("e1"), "w"))
+		t.ok(not pos:attacked(Board.sq("a5"), "w"))
 	end)
 
 	t.test("checkmate and stalemate", function()

@@ -156,6 +156,37 @@ return function(t)
 		t.eq(p.xp, 2 * P.xpBrilliant)
 	end)
 
+	t.test("first daily puzzle solve pays xp and coins once", function()
+		local p = Progression.newProfile()
+		Progression.puzzleSolved(p, true, NOW)
+		t.eq(p.xp, P.xpPuzzle)
+		t.eq(p.daily.puzzleDone, true)
+		t.eq(p.stats.puzzles, 1)
+		local coins = p.coins
+		t.ok(coins >= P.coinsDailyPuzzle, "daily coins")
+		Progression.puzzleSolved(p, true, NOW)
+		t.eq(p.xp, P.xpPuzzle)
+		t.eq(p.coins, coins)
+	end)
+
+	t.test("a failed daily puzzle pays nothing on a later solve", function()
+		local p = Progression.newProfile()
+		Progression.rollover(p, NOW)
+		p.daily.puzzleFailed = true
+		Progression.puzzleSolved(p, true, NOW)
+		t.eq(p.xp, 0)
+		t.eq(p.coins, 0)
+	end)
+
+	t.test("rush puzzles pay xp but no coins", function()
+		local p = Progression.newProfile()
+		Progression.puzzleSolved(p, false, NOW)
+		Progression.puzzleSolved(p, false, NOW)
+		t.eq(p.xp, 2 * P.xpPuzzle)
+		t.eq(p.stats.puzzles, 2)
+		t.eq(p.daily.puzzleDone, false)
+	end)
+
 	t.test("game stats are counted for one colour from the review", function()
 		local review = {
 			{ color = "w", label = "Blunder", events = { "BLUNDER" }, evalAfter = 700 },

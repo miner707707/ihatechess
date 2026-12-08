@@ -246,6 +246,23 @@ function Progression.applyStats(profile, stats, now)
 	return out
 end
 
+-- A solved puzzle: xp for every rush puzzle and for the first daily attempt (+ daily coins).
+-- Replaying a daily that was already solved or failed today pays nothing.
+function Progression.puzzleSolved(profile, daily, now)
+	Progression.rollover(profile, now)
+	local d = profile.daily
+	if daily and (d.puzzleDone or d.puzzleFailed) then
+		return { titles = {}, challenges = {}, levelUp = false }
+	end
+	local out = Progression.applyStats(profile, { puzzles = 1, dailyPuzzle = daily and 1 or 0 }, now)
+	out.levelUp = addXp(profile, P.xpPuzzle) or out.levelUp
+	if daily then
+		d.puzzleDone = true
+		profile.coins = profile.coins + P.coinsDailyPuzzle
+	end
+	return out
+end
+
 local function has(list, id)
 	for _, v in ipairs(list or {}) do
 		if v == id then
