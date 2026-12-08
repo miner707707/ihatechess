@@ -81,8 +81,6 @@ local function sanitize(schema, payload)
 	end
 	return clean
 end
-Net._sanitize = sanitize
-Net._schema = SCHEMA
 
 -- Token bucket: Config.Net.maxActionsPerSecond refill, Config.Net.burst capacity. Shared by Action and Query.
 local function allow(player)

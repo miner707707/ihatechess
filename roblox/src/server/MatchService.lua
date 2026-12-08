@@ -250,7 +250,6 @@ local function settle(match)
 			end
 		end
 	end
-	match.settled = true
 	task.delay(M.rematchWindowSeconds, function()
 		matches[match.id] = nil
 		for _, c in ipairs({ "w", "b" }) do

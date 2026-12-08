@@ -20,7 +20,6 @@ local CHALLENGES = {
 }
 
 local Progression = {}
-Progression.challenges = CHALLENGES
 
 local function copy(t)
 	local c = {}

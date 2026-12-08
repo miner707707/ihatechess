@@ -151,5 +151,4 @@ function Puzzles.init(d)
 	deps = d
 end
 
-Puzzles.data = DATA
 return Puzzles
