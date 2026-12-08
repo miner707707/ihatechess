@@ -638,7 +638,7 @@ def mockup_portrait() -> None:
     d = ImageDraw.Draw(im)
     # top bar
     put(im, icon_button(150, "back"), 140, 210)
-    d.text((w / 2, 180), "RANKED", font=font(ANTON, 110), fill=rgb(CREAM), anchor="mm")
+    d.text((w / 2, 180), "CASUAL", font=font(ANTON, 110), fill=rgb(CREAM), anchor="mm")
     d.text((w / 2, 270), "10 min  ·  Round 3", font=font(WORK, 56), fill=rgb(MUTED), anchor="mm")
     put(im, sparkle_button(150), w - 320, 210)
     put(im, icon_button(150, "gear"), w - 140, 210)
@@ -664,7 +664,7 @@ def mockup_portrait() -> None:
         put(im, chip, x, row, center=False)
         x += chip.width + 22
     # bottom actions
-    labels = (("Resign", "flag"), ("Draw", "half"), ("Chat", "chat"), ("Emote", "emote"))
+    labels = (("Resign", "flag"), ("Draw", "half"), ("React", "chat"), ("Emote", "emote"))
     bw = (w - 2 * pad - 3 * 40) / 4
     for i, (lab, kind) in enumerate(labels):
         put(im, action_button(int(bw), 220, lab, kind), pad + i * (bw + 40), h - 290, center=False)
@@ -682,7 +682,7 @@ def mockup_wide() -> None:
     put(im, icon_button(130, "back"), 110, 130)
     # right panel
     px0, pw = 2240, W - 2240 - 100
-    d.text((px0, 150), "RANKED", font=font(ANTON, 120), fill=rgb(CREAM), anchor="lm")
+    d.text((px0, 150), "CASUAL", font=font(ANTON, 120), fill=rgb(CREAM), anchor="lm")
     d.text((px0 + 470, 160), "10 min · Round 3", font=font(WORK, 56), fill=rgb(MUTED), anchor="lm")
     put(im, sparkle_button(130), W - 260, 150)
     put(im, icon_button(130, "gear"), W - 110 - 10, 150)
@@ -711,7 +711,7 @@ def mockup_wide() -> None:
             d.text((x + 110, y + rh / 2 - 5), sans[i], font=font(WORK, 64), fill=rgb(CREAM), anchor="lm")
     put(im, player_card(pw, 280, "pawnstorm_99  (you)", ("Silver", "#B8C0C8"), "1042", "5:07", False, "#6E7C8C",
                         "#2B3440"), px0, ml_top + ml_h + 50, center=False)
-    labels = (("Resign", "flag"), ("Draw", "half"), ("Chat", "chat"), ("Emote", "emote"))
+    labels = (("Resign", "flag"), ("Draw", "half"), ("React", "chat"), ("Emote", "emote"))
     bw = (pw - 3 * 36) / 4
     for i, (lab, kind) in enumerate(labels):
         put(im, action_button(int(bw), 200, lab, kind), px0 + i * (bw + 36), H - 270, center=False)
