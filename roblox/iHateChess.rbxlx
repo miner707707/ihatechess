@@ -1,0 +1,5100 @@
+<roblox version="4"><Item class="ReplicatedStorage" referent="RBX00000008"><Properties><string name="Name">ReplicatedStorage</string></Properties><Item class="Folder" referent="RBX00000007"><Properties><string name="Name">Shared</string></Properties><Item class="ModuleScript" referent="RBX00000001"><Properties><string name="Name">Assets</string><ProtectedString name="Source"><![CDATA[-- Roblox asset ids. Empty string = not uploaded yet; code falls back (glyph pieces, no sound).
+-- Upload the files in roblox/assets/ (see docs/SETUP.md) and paste "rbxassetid://<id>" here.
+return {
+	Pieces = { -- assets/pieces/<set>/wK.png (papercut: CC BY 4.0, credit in game; cburnett: GPL-2.0+)
+		papercut = { wK = "", wQ = "", wR = "", wB = "", wN = "", wP = "", bK = "", bQ = "", bR = "", bB = "", bN = "", bP = "" },
+		cburnett = { wK = "", wQ = "", wR = "", wB = "", wN = "", wP = "", bK = "", bQ = "", bR = "", bB = "", bN = "", bP = "" },
+	},
+	Sounds = { -- assets/sounds/<key>.ogg
+		move = "", capture = "", check = "", brilliant = "", blunder = "", fork = "", sac = "",
+		miss = "", cooked = "", mate = "", tick = "", win = "", lose = "", click = "",
+	},
+	Images = { logo = "" }, -- assets/logo.png
+}
+]]></ProtectedString></Properties></Item><Item class="Folder" referent="RBX00000004"><Properties><string name="Name">Chess</string></Properties><Item class="ModuleScript" referent="RBX00000002"><Properties><string name="Name">Board</string><ProtectedString name="Source"><![CDATA[-- Chess rules: mailbox 0..63 (a1 = 0, h1 = 7, a8 = 56), pieces are strings "wP".."bK".
+-- Public API per docs/CONTRACT.md. pos:make/unmake are the fast path used by Search
+-- (no repetition bookkeeping); pos:play/undo wrap them for real games.
+local Board = {}
+local Pos = {}
+Pos.__index = Pos
+
+local FILES = "abcdefgh"
+local OPP = { w = "b", b = "w" }
+local COLOR, TYPE = {}, {}
+local PIECE = { w = {}, b = {} } -- PIECE.w.N == "wN"
+for _, c in ipairs({ "w", "b" }) do
+	for _, t in ipairs({ "P", "N", "B", "R", "Q", "K" }) do
+		local p = c .. t
+		COLOR[p], TYPE[p], PIECE[c][t] = c, t, p
+	end
+end
+local PROMO = { w = { q = "wQ", r = "wR", b = "wB", n = "wN" }, b = { q = "bQ", r = "bR", b = "bB", n = "bN" } }
+local PROMOS = { "q", "r", "b", "n" }
+
+-- Precomputed geometry (read-only after load).
+local FILE, RANK = {}, {}
+for sq = 0, 63 do
+	FILE[sq] = sq % 8
+	RANK[sq] = math.floor(sq / 8)
+end
+local function onBoard(f, r)
+	return f >= 0 and f <= 7 and r >= 0 and r <= 7
+end
+local function jumps(deltas)
+	local out = {}
+	for sq = 0, 63 do
+		local list = {}
+		for _, d in ipairs(deltas) do
+			local f, r = FILE[sq] + d[1], RANK[sq] + d[2]
+			if onBoard(f, r) then
+				list[#list + 1] = r * 8 + f
+			end
+		end
+		out[sq] = list
+	end
+	return out
+end
+local KNIGHT = jumps({ { 1, 2 }, { 2, 1 }, { 2, -1 }, { 1, -2 }, { -1, -2 }, { -2, -1 }, { -2, 1 }, { -1, 2 } })
+local KING = jumps({ { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 } })
+-- RAYS[sq][d]: squares outward from sq. d 1..4 diagonal, 5..8 orthogonal.
+local DIRS = { { 1, 1 }, { -1, 1 }, { 1, -1 }, { -1, -1 }, { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }
+local RAYS = {}
+for sq = 0, 63 do
+	RAYS[sq] = {}
+	for d, v in ipairs(DIRS) do
+		local list, f, r = {}, FILE[sq] + v[1], RANK[sq] + v[2]
+		while onBoard(f, r) do
+			list[#list + 1] = r * 8 + f
+			f, r = f + v[1], r + v[2]
+		end
+		RAYS[sq][d] = list
+	end
+end
+-- PAWN_FROM[c][sq]: squares where a pawn of colour c would attack sq.
+local PAWN_FROM = { w = jumps({ { -1, -1 }, { 1, -1 } }), b = jumps({ { -1, 1 }, { 1, 1 } }) }
+
+-- Castling rights as a bitmask: K=1 Q=2 k=4 q=8 (arithmetic only, Lua 5.1 has no bit ops).
+local CASTLE_BITS = { K = 1, Q = 2, k = 4, q = 8 }
+local CLEAR = { [4] = { 1, 2 }, [7] = { 1 }, [0] = { 2 }, [60] = { 4, 8 }, [63] = { 4 }, [56] = { 8 } }
+local function hasBit(x, bit)
+	return x % (bit * 2) >= bit
+end
+-- Rook hop for castling, by colour and side: { from, to }.
+local CASTLE_ROOK = { w = { K = { 7, 5 }, Q = { 0, 3 } }, b = { K = { 63, 61 }, Q = { 56, 59 } } }
+
+function Board.sq(s)
+	if type(s) ~= "string" or not s:match("^[a-h][1-8]$") then
+		return nil
+	end
+	return (s:byte(1) - 97) + (s:byte(2) - 49) * 8
+end
+
+function Board.name(sq)
+	local f = FILE[sq]
+	return FILES:sub(f + 1, f + 1) .. tostring(RANK[sq] + 1)
+end
+
+function Board.new(fen)
+	fen = fen or "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+	local parts = {}
+	for w in fen:gmatch("%S+") do
+		parts[#parts + 1] = w
+	end
+	local self = setmetatable({ b = {}, kings = {}, n = 0, hMove = {}, hCastle = {}, hEp = {}, hHalf = {}, hKey = {} }, Pos)
+	local b = self.b
+	for sq = 0, 63 do
+		b[sq] = false
+	end
+	local r, f = 7, 0
+	for ch in (parts[1] or ""):gmatch(".") do
+		if ch == "/" then
+			r, f = r - 1, 0
+		elseif ch:match("%d") then
+			f = f + tonumber(ch)
+		else
+			local up = ch:upper()
+			local c = (ch == up) and "w" or "b"
+			if not TYPE[c .. up] or r < 0 or f > 7 then
+				error("bad FEN: " .. fen)
+			end
+			if up == "P" and (r == 0 or r == 7) then
+				error("bad FEN, pawn on back rank: " .. fen)
+			end
+			b[r * 8 + f] = c .. up
+			if up == "K" then
+				if self.kings[c] then
+					error("bad FEN, two kings: " .. fen)
+				end
+				self.kings[c] = r * 8 + f
+			end
+			f = f + 1
+		end
+	end
+	if r ~= 0 or not self.kings.w or not self.kings.b then
+		error("bad FEN: " .. fen)
+	end
+	self.turn = parts[2] == "b" and "b" or "w"
+	local cr = 0
+	for ch in (parts[3] or "-"):gmatch(".") do
+		if CASTLE_BITS[ch] and not hasBit(cr, CASTLE_BITS[ch]) then
+			cr = cr + CASTLE_BITS[ch]
+		end
+	end
+	self.castling = cr
+	-- Keep the en passant square only if the pawn that just double-stepped is really there.
+	local ep = Board.sq(parts[4])
+	if ep then
+		local behind = self.turn == "w" and ep - 8 or ep + 8
+		if RANK[ep] ~= (self.turn == "w" and 5 or 2) or b[behind] ~= PIECE[OPP[self.turn]].P or b[ep] then
+			ep = nil
+		end
+	end
+	self.ep = ep
+	self.halfmove = tonumber(parts[5] or "") or 0
+	self.fullmove = tonumber(parts[6] or "") or 1
+	self.hKey[0] = self:_key()
+	return self
+end
+
+function Pos:at(sq)
+	return self.b[sq] or nil
+end
+
+function Pos:attacked(sq, by)
+	local b = self.b
+	local list = PAWN_FROM[by][sq]
+	local p = PIECE[by].P
+	for i = 1, #list do
+		if b[list[i]] == p then
+			return true
+		end
+	end
+	list, p = KNIGHT[sq], PIECE[by].N
+	for i = 1, #list do
+		if b[list[i]] == p then
+			return true
+		end
+	end
+	list, p = KING[sq], PIECE[by].K
+	for i = 1, #list do
+		if b[list[i]] == p then
+			return true
+		end
+	end
+	local q, bishop, rook = PIECE[by].Q, PIECE[by].B, PIECE[by].R
+	local rays = RAYS[sq]
+	for d = 1, 8 do
+		local slider = d <= 4 and bishop or rook
+		local ray = rays[d]
+		for i = 1, #ray do
+			local x = b[ray[i]]
+			if x then
+				if x == slider or x == q then
+					return true
+				end
+				break
+			end
+		end
+	end
+	return false
+end
+
+-- Squares the piece on sq attacks (for fork detection).
+function Pos:attacksFrom(sq)
+	local b, p, out = self.b, self.b[sq], {}
+	if not p then
+		return out
+	end
+	local t = TYPE[p]
+	local list
+	if t == "P" then
+		list = PAWN_FROM[OPP[COLOR[p]]][sq] -- a pawn attacks where an enemy pawn would attack it from
+	elseif t == "N" then
+		list = KNIGHT[sq]
+	elseif t == "K" then
+		list = KING[sq]
+	end
+	if list then
+		for i = 1, #list do
+			out[#out + 1] = list[i]
+		end
+		return out
+	end
+	for d = (t == "R") and 5 or 1, (t == "B") and 4 or 8 do
+		local ray = RAYS[sq][d]
+		for i = 1, #ray do
+			out[#out + 1] = ray[i]
+			if b[ray[i]] then
+				break
+			end
+		end
+	end
+	return out
+end
+
+local function add(list, from, to, piece, captured, promo, castle, ep)
+	list[#list + 1] = { from = from, to = to, piece = piece, captured = captured or nil, promo = promo, castle = castle, ep = ep or false }
+end
+
+local function addPawn(list, from, to, piece, captured, promoting)
+	if promoting then
+		for i = 1, 4 do
+			add(list, from, to, piece, captured, PROMOS[i])
+		end
+	else
+		add(list, from, to, piece, captured)
+	end
+end
+
+-- Pseudo-legal moves for the side to move. capsOnly: captures and promotions (quiescence).
+function Board._gen(pos, list, capsOnly)
+	local b, c = pos.b, pos.turn
+	local o = OPP[c]
+	for sq = 0, 63 do
+		local p = b[sq]
+		if p and COLOR[p] == c then
+			local t = TYPE[p]
+			if t == "P" then
+				local dir, startR, lastR = 8, 1, 7
+				if c == "b" then
+					dir, startR, lastR = -8, 6, 0
+				end
+				local one = sq + dir
+				local promoting = RANK[one] == lastR
+				if not b[one] and (promoting or not capsOnly) then
+					addPawn(list, sq, one, p, nil, promoting)
+					if RANK[sq] == startR and not b[one + dir] and not capsOnly then
+						add(list, sq, one + dir, p)
+					end
+				end
+				local f = FILE[sq]
+				for df = -1, 1, 2 do
+					if f + df >= 0 and f + df <= 7 then
+						local to = one + df
+						local x = b[to]
+						if x and COLOR[x] == o then
+							addPawn(list, sq, to, p, x, promoting)
+						elseif to == pos.ep and not x then
+							add(list, sq, to, p, PIECE[o].P, nil, nil, true)
+						end
+					end
+				end
+			elseif t == "N" or t == "K" then
+				local targets = t == "N" and KNIGHT[sq] or KING[sq]
+				for i = 1, #targets do
+					local to = targets[i]
+					local x = b[to]
+					if not x then
+						if not capsOnly then
+							add(list, sq, to, p)
+						end
+					elseif COLOR[x] == o then
+						add(list, sq, to, p, x)
+					end
+				end
+				if t == "K" and not capsOnly and pos.castling > 0 then
+					local home = c == "w" and 4 or 60
+					local kb, qb = c == "w" and 1 or 4, c == "w" and 2 or 8
+					if sq == home and not pos:attacked(home, o) then
+						local rook = PIECE[c].R
+						if hasBit(pos.castling, kb) and b[home + 3] == rook and not b[home + 1] and not b[home + 2]
+							and not pos:attacked(home + 1, o) and not pos:attacked(home + 2, o) then
+							add(list, home, home + 2, p, nil, nil, "K")
+						end
+						if hasBit(pos.castling, qb) and b[home - 4] == rook and not b[home - 1] and not b[home - 2]
+							and not b[home - 3] and not pos:attacked(home - 1, o) and not pos:attacked(home - 2, o) then
+							add(list, home, home - 2, p, nil, nil, "Q")
+						end
+					end
+				end
+			else
+				local rays = RAYS[sq]
+				for d = (t == "R") and 5 or 1, (t == "B") and 4 or 8 do
+					local ray = rays[d]
+					for i = 1, #ray do
+						local to = ray[i]
+						local x = b[to]
+						if not x then
+							if not capsOnly then
+								add(list, sq, to, p)
+							end
+						else
+							if COLOR[x] == o then
+								add(list, sq, to, p, x)
+							end
+							break
+						end
+					end
+				end
+			end
+		end
+	end
+	return list
+end
+
+function Pos:make(m)
+	local n = self.n + 1
+	self.n = n
+	self.hMove[n], self.hCastle[n], self.hEp[n], self.hHalf[n] = m, self.castling, self.ep, self.halfmove
+	local b, c, p = self.b, self.turn, m.piece
+	local t = TYPE[p]
+	b[m.from] = false
+	if m.ep then
+		b[c == "w" and m.to - 8 or m.to + 8] = false
+	end
+	b[m.to] = m.promo and PROMO[c][m.promo] or p
+	if m.castle then
+		local hop = CASTLE_ROOK[c][m.castle]
+		b[hop[1]] = false
+		b[hop[2]] = PIECE[c].R
+	end
+	if t == "K" then
+		self.kings[c] = m.to
+	end
+	local cr = self.castling
+	if cr > 0 then
+		local a, z = CLEAR[m.from], CLEAR[m.to]
+		if a then
+			for i = 1, #a do
+				if hasBit(cr, a[i]) then
+					cr = cr - a[i]
+				end
+			end
+		end
+		if z then
+			for i = 1, #z do
+				if hasBit(cr, z[i]) then
+					cr = cr - z[i]
+				end
+			end
+		end
+		self.castling = cr
+	end
+	if t == "P" and (m.to - m.from == 16 or m.from - m.to == 16) then
+		self.ep = (m.from + m.to) / 2
+	else
+		self.ep = nil
+	end
+	if t == "P" or m.captured then
+		self.halfmove = 0
+	else
+		self.halfmove = self.halfmove + 1
+	end
+	if c == "b" then
+		self.fullmove = self.fullmove + 1
+	end
+	self.turn = OPP[c]
+end
+
+function Pos:unmake()
+	local n = self.n
+	local m = self.hMove[n]
+	self.n = n - 1
+	local c = OPP[self.turn]
+	self.turn = c
+	local b = self.b
+	b[m.from] = m.piece
+	if m.ep then
+		b[m.to] = false
+		b[c == "w" and m.to - 8 or m.to + 8] = m.captured
+	else
+		b[m.to] = m.captured or false
+	end
+	if m.castle then
+		local hop = CASTLE_ROOK[c][m.castle]
+		b[hop[2]] = false
+		b[hop[1]] = PIECE[c].R
+	end
+	if TYPE[m.piece] == "K" then
+		self.kings[c] = m.from
+	end
+	self.castling, self.ep, self.halfmove = self.hCastle[n], self.hEp[n], self.hHalf[n]
+	if c == "b" then
+		self.fullmove = self.fullmove - 1
+	end
+end
+
+function Pos:legalMoves()
+	local list, out = Board._gen(self, {}, false), {}
+	local c = self.turn
+	local o = OPP[c]
+	for i = 1, #list do
+		local m = list[i]
+		self:make(m)
+		if not self:attacked(self.kings[c], o) then
+			out[#out + 1] = m
+		end
+		self:unmake()
+	end
+	return out
+end
+
+function Pos:inCheck()
+	return self:attacked(self.kings[self.turn], OPP[self.turn])
+end
+
+function Pos:find(from, to, promo)
+	local moves = self:legalMoves()
+	for i = 1, #moves do
+		local m = moves[i]
+		if m.from == from and m.to == to and (m.promo == promo or m.promo == nil) then
+			return m
+		end
+	end
+	return nil
+end
+
+function Pos:_placement()
+	local rows = {}
+	for r = 7, 0, -1 do
+		local row, empty = "", 0
+		for f = 0, 7 do
+			local p = self.b[r * 8 + f]
+			if p then
+				if empty > 0 then
+					row = row .. empty
+					empty = 0
+				end
+				row = row .. (COLOR[p] == "w" and TYPE[p] or TYPE[p]:lower())
+			else
+				empty = empty + 1
+			end
+		end
+		if empty > 0 then
+			row = row .. empty
+		end
+		rows[#rows + 1] = row
+	end
+	return table.concat(rows, "/")
+end
+
+function Pos:_castleString()
+	local s = ""
+	for _, ch in ipairs({ "K", "Q", "k", "q" }) do
+		if hasBit(self.castling, CASTLE_BITS[ch]) then
+			s = s .. ch
+		end
+	end
+	return s == "" and "-" or s
+end
+
+function Pos:fen()
+	return table.concat({
+		self:_placement(),
+		self.turn,
+		self:_castleString(),
+		self.ep and Board.name(self.ep) or "-",
+		tostring(self.halfmove),
+		tostring(self.fullmove),
+	}, " ")
+end
+
+-- Repetition key: placement + turn + castling + en passant only if a legal capture uses it.
+function Pos:_key()
+	local ep = "-"
+	if self.ep then
+		local moves = self:legalMoves()
+		for i = 1, #moves do
+			if moves[i].ep then
+				ep = Board.name(self.ep)
+				break
+			end
+		end
+	end
+	return self:_placement() .. " " .. self.turn .. " " .. self:_castleString() .. " " .. ep
+end
+
+function Pos:play(m)
+	self:make(m)
+	self.hKey[self.n] = self:_key()
+end
+
+function Pos:undo()
+	if self.n > 0 then
+		self:unmake()
+	end
+end
+
+-- Only positions since the last capture or pawn move can repeat; same side to move = every 2nd ply.
+function Pos:_repetitions()
+	local key, count = self.hKey[self.n] or self:_key(), 1
+	for i = self.n - 2, math.max(0, self.n - self.halfmove), -2 do
+		if self.hKey[i] == key then
+			count = count + 1
+		end
+	end
+	return count
+end
+
+function Pos:_insufficient()
+	local minors, bishops, light, dark = 0, 0, 0, 0
+	for sq = 0, 63 do
+		local p = self.b[sq]
+		if p then
+			local t = TYPE[p]
+			if t == "P" or t == "R" or t == "Q" then
+				return false
+			elseif t == "N" or t == "B" then
+				minors = minors + 1
+				if t == "B" then
+					bishops = bishops + 1
+					if (FILE[sq] + RANK[sq]) % 2 == 0 then
+						dark = dark + 1
+					else
+						light = light + 1
+					end
+				end
+			end
+		end
+	end
+	if minors <= 1 then
+		return true -- K v K, K+N v K, K+B v K
+	end
+	-- Only bishops, all on one square colour: nobody can ever mate.
+	return bishops == minors and (light == 0 or dark == 0)
+end
+
+function Pos:status()
+	if #self:legalMoves() == 0 then
+		return self:inCheck() and "checkmate" or "stalemate"
+	end
+	if self:_insufficient() then
+		return "insufficient"
+	end
+	if self.halfmove >= 100 then
+		return "fifty"
+	end
+	if self:_repetitions() >= 3 then
+		return "repetition"
+	end
+	return "ongoing"
+end
+
+function Pos:san(m)
+	local s
+	if m.castle then
+		s = m.castle == "K" and "O-O" or "O-O-O"
+	else
+		local t = TYPE[m.piece]
+		if t == "P" then
+			s = ""
+			if m.captured then
+				local f = FILE[m.from]
+				s = FILES:sub(f + 1, f + 1) .. "x"
+			end
+			s = s .. Board.name(m.to)
+			if m.promo then
+				s = s .. "=" .. m.promo:upper()
+			end
+		else
+			local amb, sameFile, sameRank = false, false, false
+			local moves = self:legalMoves()
+			for i = 1, #moves do
+				local o = moves[i]
+				if o.piece == m.piece and o.to == m.to and o.from ~= m.from then
+					amb = true
+					if FILE[o.from] == FILE[m.from] then
+						sameFile = true
+					end
+					if RANK[o.from] == RANK[m.from] then
+						sameRank = true
+					end
+				end
+			end
+			local dis = ""
+			if amb then
+				local name = Board.name(m.from)
+				if not sameFile then
+					dis = name:sub(1, 1)
+				elseif not sameRank then
+					dis = name:sub(2, 2)
+				else
+					dis = name
+				end
+			end
+			s = t .. dis .. (m.captured and "x" or "") .. Board.name(m.to)
+		end
+	end
+	self:make(m)
+	if self:inCheck() then
+		s = s .. (#self:legalMoves() == 0 and "#" or "+")
+	end
+	self:unmake()
+	return s
+end
+
+function Pos:uci(m)
+	return Board.name(m.from) .. Board.name(m.to) .. (m.promo or "")
+end
+
+function Pos:clone()
+	local c = setmetatable({}, Pos)
+	for k, v in pairs(self) do
+		c[k] = v
+	end
+	c.b, c.kings = {}, { w = self.kings.w, b = self.kings.b }
+	for sq = 0, 63 do
+		c.b[sq] = self.b[sq]
+	end
+	c.hMove, c.hCastle, c.hEp, c.hHalf, c.hKey = {}, {}, {}, {}, { [0] = self.hKey[0] }
+	for i = 1, self.n do
+		c.hMove[i], c.hCastle[i], c.hEp[i], c.hHalf[i], c.hKey[i] = self.hMove[i], self.hCastle[i], self.hEp[i], self.hHalf[i], self.hKey[i]
+	end
+	return c
+end
+
+Board.PIECE, Board.TYPE, Board.COLOR, Board.OPP = PIECE, TYPE, COLOR, OPP
+return Board
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000003"><Properties><string name="Name">Search</string><ProtectedString name="Source"><![CDATA[-- Alpha-beta search: negamax + quiescence, MVV-LVA ordering, material + piece-square eval.
+-- Scores are centipawns from the side to move; mate = +-(Config.Engine.mateScore - plies).
+local Config = require(script and script.Parent.Parent.Config or "Config")
+local Board = require(script and script.Parent.Board or "Board")
+
+local Search = {}
+
+local MATE = Config.Engine.mateScore
+local INF = MATE * 2
+local VAL = Config.PieceValue
+local TYPE, OPP = Board.TYPE, Board.OPP
+local LVA = { P = 1, N = 2, B = 3, R = 4, Q = 5, K = 6 }
+local PROMO_VAL = { q = VAL.Q, r = VAL.R, b = VAL.B, n = VAL.N }
+
+-- Piece-square tables from White's side, rank 8 first (Michniewski's simplified evaluation).
+local PST = {
+	P = {
+		0, 0, 0, 0, 0, 0, 0, 0,
+		50, 50, 50, 50, 50, 50, 50, 50,
+		10, 10, 20, 30, 30, 20, 10, 10,
+		5, 5, 10, 25, 25, 10, 5, 5,
+		0, 0, 0, 20, 20, 0, 0, 0,
+		5, -5, -10, 0, 0, -10, -5, 5,
+		5, 10, 10, -20, -20, 10, 10, 5,
+		0, 0, 0, 0, 0, 0, 0, 0,
+	},
+	N = {
+		-50, -40, -30, -30, -30, -30, -40, -50,
+		-40, -20, 0, 0, 0, 0, -20, -40,
+		-30, 0, 10, 15, 15, 10, 0, -30,
+		-30, 5, 15, 20, 20, 15, 5, -30,
+		-30, 0, 15, 20, 20, 15, 0, -30,
+		-30, 5, 10, 15, 15, 10, 5, -30,
+		-40, -20, 0, 5, 5, 0, -20, -40,
+		-50, -40, -30, -30, -30, -30, -40, -50,
+	},
+	B = {
+		-20, -10, -10, -10, -10, -10, -10, -20,
+		-10, 0, 0, 0, 0, 0, 0, -10,
+		-10, 0, 5, 10, 10, 5, 0, -10,
+		-10, 5, 5, 10, 10, 5, 5, -10,
+		-10, 0, 10, 10, 10, 10, 0, -10,
+		-10, 10, 10, 10, 10, 10, 10, -10,
+		-10, 5, 0, 0, 0, 0, 5, -10,
+		-20, -10, -10, -10, -10, -10, -10, -20,
+	},
+	R = {
+		0, 0, 0, 0, 0, 0, 0, 0,
+		5, 10, 10, 10, 10, 10, 10, 5,
+		-5, 0, 0, 0, 0, 0, 0, -5,
+		-5, 0, 0, 0, 0, 0, 0, -5,
+		-5, 0, 0, 0, 0, 0, 0, -5,
+		-5, 0, 0, 0, 0, 0, 0, -5,
+		-5, 0, 0, 0, 0, 0, 0, -5,
+		0, 0, 0, 5, 5, 0, 0, 0,
+	},
+	Q = {
+		-20, -10, -10, -5, -5, -10, -10, -20,
+		-10, 0, 0, 0, 0, 0, 0, -10,
+		-10, 0, 5, 5, 5, 5, 0, -10,
+		-5, 0, 5, 5, 5, 5, 0, -5,
+		0, 0, 5, 5, 5, 5, 0, -5,
+		-10, 5, 5, 5, 5, 5, 0, -10,
+		-10, 0, 5, 0, 0, 0, 0, -10,
+		-20, -10, -10, -5, -5, -10, -10, -20,
+	},
+	K = {
+		-30, -40, -40, -50, -50, -40, -40, -30,
+		-30, -40, -40, -50, -50, -40, -40, -30,
+		-30, -40, -40, -50, -50, -40, -40, -30,
+		-30, -40, -40, -50, -50, -40, -40, -30,
+		-20, -30, -30, -40, -40, -30, -30, -20,
+		-10, -20, -20, -20, -20, -20, -20, -10,
+		20, 20, 0, 0, 0, 0, 20, 20,
+		20, 30, 10, 0, 0, 10, 30, 20,
+	},
+}
+
+-- PSQ["wN"][sq]: material + square bonus, White-positive. Kings carry no material (always both).
+-- ponytail: middlegame tables only, add an endgame king table if the bot walks its king badly late.
+local PSQ = {}
+for _, c in ipairs({ "w", "b" }) do
+	for t, tbl in pairs(PST) do
+		local row = {}
+		for sq = 0, 63 do
+			local f, r = sq % 8, math.floor(sq / 8)
+			local v = (t == "K" and 0 or VAL[t]) + (c == "w" and tbl[(7 - r) * 8 + f + 1] or tbl[r * 8 + f + 1])
+			row[sq] = c == "w" and v or -v
+		end
+		PSQ[c .. t] = row
+	end
+end
+
+-- ponytail: full-board scan per leaf; incremental eval in make/unmake if profiling says so.
+local function evaluate(pos)
+	local b, s = pos.b, 0
+	for sq = 0, 63 do
+		local p = b[sq]
+		if p then
+			s = s + PSQ[p][sq]
+		end
+	end
+	if pos.turn == "w" then
+		return s
+	end
+	return -s
+end
+
+local function same(a, b)
+	return a ~= nil and b ~= nil and a.from == b.from and a.to == b.to and a.promo == b.promo
+end
+
+-- Scores for move ordering: first (previous best) > captures by MVV-LVA / promotions > quiet (0).
+local function order(list, first)
+	local sc = {}
+	for i = 1, #list do
+		local m = list[i]
+		local s = 0
+		if first and same(m, first) then
+			s = INF
+		else
+			if m.captured then
+				s = VAL[TYPE[m.captured]] * 8 - LVA[TYPE[m.piece]] + 8
+			end
+			if m.promo then
+				s = s + PROMO_VAL[m.promo]
+			end
+		end
+		sc[i] = s
+	end
+	return sc
+end
+
+-- Selection step: move the best remaining move to slot i; returns its score.
+local function pick(list, sc, i)
+	local bi, bs = i, sc[i]
+	for j = i + 1, #list do
+		if sc[j] > bs then
+			bi, bs = j, sc[j]
+		end
+	end
+	if bi ~= i then
+		list[i], list[bi] = list[bi], list[i]
+		sc[i], sc[bi] = sc[bi], sc[i]
+	end
+	return bs
+end
+
+local function tick(ctx)
+	local n = ctx.nodes + 1
+	ctx.nodes = n
+	if ctx.yield and n % ctx.every == 0 then
+		ctx.yield()
+	end
+	if n >= ctx.maxNodes then
+		ctx.aborted = true
+	end
+	return ctx.aborted
+end
+
+-- Captures only, except when in check: then every evasion (so mates are seen at the horizon).
+local function quiesce(pos, alpha, beta, ply, ctx)
+	if tick(ctx) then
+		return 0
+	end
+	local c = pos.turn
+	local o = OPP[c]
+	local inCheck = pos:attacked(pos.kings[c], o)
+	local best = -INF
+	if not inCheck then
+		best = evaluate(pos)
+		if best >= beta then
+			return best
+		end
+		if best > alpha then
+			alpha = best
+		end
+	end
+	local list = Board._gen(pos, {}, not inCheck)
+	local sc = order(list, nil)
+	local sorting, legal = true, false
+	for i = 1, #list do
+		if sorting and pick(list, sc, i) <= 0 then
+			sorting = false
+		end
+		local m = list[i]
+		pos:make(m)
+		if pos:attacked(pos.kings[c], o) then
+			pos:unmake()
+		else
+			legal = true
+			local s = -quiesce(pos, -beta, -alpha, ply + 1, ctx)
+			pos:unmake()
+			if ctx.aborted then
+				return 0
+			end
+			if s > best then
+				best = s
+				if s > alpha then
+					alpha = s
+					if s >= beta then
+						return s
+					end
+				end
+			end
+		end
+	end
+	if inCheck and not legal then
+		return -(MATE - ply)
+	end
+	return best
+end
+
+-- ponytail: no transposition table or repetition detection inside the tree; add a TT if depth 5+ is needed.
+local function negamax(pos, depth, alpha, beta, ply, ctx)
+	if depth <= 0 then
+		return quiesce(pos, alpha, beta, ply, ctx)
+	end
+	if tick(ctx) then
+		return 0
+	end
+	local c = pos.turn
+	local o = OPP[c]
+	local list = Board._gen(pos, {}, false)
+	local sc = order(list, nil)
+	local best, legal, sorting = -INF, false, true
+	for i = 1, #list do
+		if sorting and pick(list, sc, i) <= 0 then
+			sorting = false
+		end
+		local m = list[i]
+		pos:make(m)
+		if pos:attacked(pos.kings[c], o) then
+			pos:unmake()
+		else
+			legal = true
+			local s = -negamax(pos, depth - 1, -beta, -alpha, ply + 1, ctx)
+			pos:unmake()
+			if ctx.aborted then
+				return 0
+			end
+			if s > best then
+				best = s
+				if s > alpha then
+					alpha = s
+					if s >= beta then
+						return s
+					end
+				end
+			end
+		end
+	end
+	if not legal then
+		return pos:attacked(pos.kings[c], o) and -(MATE - ply) or 0
+	end
+	if pos.halfmove >= 100 then
+		return 0
+	end
+	return best
+end
+
+local function newCtx(opts)
+	return {
+		nodes = 0,
+		maxNodes = opts.maxNodes or math.huge,
+		yield = opts.yield,
+		every = Config.Engine.yieldEveryNodes,
+		aborted = false,
+	}
+end
+
+-- Search.best(pos, {depth, maxNodes, yield, exclude}) -> move, score, nodes.
+-- exclude (a move) skips that root move: Analysis uses it for the second-best line.
+function Search.best(pos, opts)
+	opts = opts or {}
+	local ctx = newCtx(opts)
+	local moves = pos:legalMoves()
+	if opts.exclude then
+		local kept = {}
+		for i = 1, #moves do
+			if not same(moves[i], opts.exclude) then
+				kept[#kept + 1] = moves[i]
+			end
+		end
+		if #kept == 0 then
+			return nil, nil, 0
+		end
+		moves = kept
+	end
+	if #moves == 0 then
+		return nil, pos:inCheck() and -MATE or 0, 0
+	end
+	local bestMove, bestScore
+	for d = 1, math.max(1, opts.depth or 1) do
+		local sc = order(moves, bestMove)
+		local alpha, iterMove, iterScore = -INF, nil, nil
+		local sorting = true
+		for i = 1, #moves do
+			if sorting and pick(moves, sc, i) <= 0 then
+				sorting = false
+			end
+			local m = moves[i]
+			pos:make(m)
+			local s = -negamax(pos, d - 1, -INF, -alpha, 1, ctx)
+			pos:unmake()
+			if ctx.aborted then
+				break
+			end
+			if s > alpha then
+				alpha, iterMove, iterScore = s, m, s
+			end
+		end
+		-- A cut-short iteration still counts: the previous best was searched first.
+		if iterMove then
+			bestMove, bestScore = iterMove, iterScore
+		end
+		if ctx.aborted or bestScore >= MATE / 2 then
+			break
+		end
+	end
+	if not bestMove then
+		bestMove, bestScore = moves[1], evaluate(pos)
+	end
+	return bestMove, bestScore, ctx.nodes
+end
+
+-- Search.score(pos, depth, {maxNodes, yield, ply}) -> score (side to move), nodes.
+-- ply = plies already played from the caller's root, so mate distances line up.
+function Search.score(pos, depth, opts)
+	opts = opts or {}
+	local ctx = newCtx(opts)
+	local last
+	for d = 0, math.max(0, depth) do
+		local s = negamax(pos, d, -INF, INF, opts.ply or 0, ctx)
+		if ctx.aborted then
+			break
+		end
+		last = s
+		if s >= MATE / 2 or s <= -MATE / 2 then
+			break
+		end
+	end
+	return last or evaluate(pos), ctx.nodes
+end
+
+Search.evaluate = evaluate
+return Search
+]]></ProtectedString></Properties></Item></Item><Item class="ModuleScript" referent="RBX00000005"><Properties><string name="Name">Config</string><ProtectedString name="Source"><![CDATA[-- All tunables for iHateChess on Roblox. Code reads numbers from here, never literals.
+local Config = {}
+
+Config.Version = "0.1.0"
+
+-- Time controls: base seconds, increment seconds.
+Config.TimeControls = {
+	bullet = { id = "bullet", name = "Bullet", base = 60, inc = 0 },
+	blitz = { id = "blitz", name = "Blitz", base = 180, inc = 2 },
+	rapid = { id = "rapid", name = "Rapid", base = 600, inc = 5 },
+}
+Config.DefaultTimeControl = "blitz"
+
+-- Modes. ranked = rating changes and hidden live analysis.
+Config.Modes = {
+	ranked = { ranked = true, liveAnalysis = false },
+	casual = { ranked = false, liveAnalysis = true },
+	ai = { ranked = false, liveAnalysis = true },
+	friend = { ranked = false, liveAnalysis = true },
+}
+
+Config.Engine = {
+	mateScore = 100000,
+	yieldEveryNodes = 2000,
+	-- AI levels: search depth and node cap. Level 4 is the strongest the server can afford.
+	levels = {
+		{ name = "Pawn Pusher", depth = 1, maxNodes = 3000, randomCp = 120 },
+		{ name = "Club Player", depth = 2, maxNodes = 15000, randomCp = 40 },
+		{ name = "Tactician", depth = 3, maxNodes = 60000, randomCp = 10 },
+		{ name = "Menace", depth = 4, maxNodes = 200000, randomCp = 0 },
+	},
+	reviewDepth = 3, -- depth used to grade moves on the server
+	reviewMaxNodes = 80000,
+}
+
+-- Same scale as the desktop app (analysis/move_classifier.py): drop in expected points.
+Config.Analysis = {
+	winProbK = 0.00368208, -- Lichess logistic constant: win% = 50 + 50*(2/(1+exp(-k*cp))-1)
+	excellent = 0.02,
+	good = 0.05,
+	inaccuracy = 0.10,
+	mistake = 0.20, -- above this = blunder
+	brilliantMinSacrifice = 200, -- centipawns given up by static exchange
+	brilliantMinEval = 100, -- mover must be at least +1.00 after
+	decided = 600, -- already completely winning: no brilliant/great
+	greatGap = 200, -- top move vs second best
+	cookedSwing = 400, -- eval swing against the mover that triggers "YOU GOT COOKED"
+	bookMaxPly = 16,
+}
+
+-- Piece values for material, static exchange and fork detection.
+Config.PieceValue = { P = 100, N = 320, B = 330, R = 500, Q = 900, K = 20000 }
+
+-- Reaction events. text is what the banner says; sound is a key in Assets.Sounds.
+Config.Events = {
+	BRILLIANT = { text = "BRILLIANT MOVE!!", color = "#1BACA6", sound = "brilliant", shake = 0.4 },
+	BLUNDER = { text = "BLUNDER 💀", color = "#CA3431", sound = "blunder", shake = 0.6 },
+	DOUBLE_FORK = { text = "DOUBLE FORK!", color = "#F7C631", sound = "fork", shake = 0.3 },
+	TRIPLE_FORK = { text = "TRIPLE FORK!", color = "#F7C631", sound = "fork", shake = 0.5 },
+	QUEEN_SAC = { text = "QUEEN SACRIFICE!", color = "#A4161A", sound = "sac", shake = 0.5 },
+	MISSED_MATE = { text = "MISSED CHECKMATE!", color = "#E58F2A", sound = "miss", shake = 0.2 },
+	COOKED = { text = "YOU GOT COOKED!", color = "#FF6A00", sound = "cooked", shake = 0.6 },
+	KING_ATTACK = { text = "KING UNDER ATTACK!", color = "#E0A030", sound = "check", shake = 0.15 },
+	ONE_JOB = { text = "BRO HAD ONE JOB.", color = "#CA3431", sound = "blunder", shake = 0.3 },
+	CHECKMATE = { text = "CHECKMATE!", color = "#F3E3BF", sound = "mate", shake = 0.8 },
+}
+
+-- Emoji shown above pieces. Keys are what Analysis returns in `threats`.
+Config.Emoji = {
+	scared = "😰", -- threatened queen
+	dead = "💀", -- trapped / mated king
+	sweat = "😅", -- forked piece
+	cold = "🥶", -- brilliant sacrifice
+	cry = "😭", -- blundered queen
+}
+Config.ReactionEmoji = { "💀", "😂", "🔥", "🥶", "😭", "👏", "🤡", "🧠" }
+
+Config.Rating = {
+	start = 800,
+	floor = 100,
+	kNew = 40, -- first kNewGames games
+	kNewGames = 20,
+	k = 24,
+	matchWindowStart = 100, -- matchmaking rating window, grows each second of waiting
+	matchWindowGrowth = 15,
+	matchWindowMax = 800,
+}
+
+-- Ranks by rating (lowest first).
+Config.Ranks = {
+	{ name = "Wood", min = 0, color = "#8A5A2B" },
+	{ name = "Bronze", min = 700, color = "#B4733C" },
+	{ name = "Silver", min = 1000, color = "#B8C0C8" },
+	{ name = "Gold", min = 1300, color = "#F7C631" },
+	{ name = "Platinum", min = 1600, color = "#5FD1C9" },
+	{ name = "Diamond", min = 1900, color = "#8FB8FF" },
+	{ name = "Grandmaster of Throwing", min = 2200, color = "#A4161A" },
+}
+
+-- Titles: unlocked by achievements (id -> rule checked in Progression).
+Config.Titles = {
+	{ id = "blunderer", name = "Professional Blunderer", rule = { stat = "blunders", atLeast = 25 } },
+	{ id = "pawn", name = "Certified Pawn Enjoyer", rule = { stat = "promotions", atLeast = 5 } },
+	{ id = "fork", name = "Fork Merchant", rule = { stat = "forks", atLeast = 10 } },
+	{ id = "queensac", name = "Queen Sacrificer", rule = { stat = "queenSacs", atLeast = 3 } },
+	{ id = "menace", name = "Chess Menace", rule = { stat = "wins", atLeast = 50 } },
+	{ id = "kingslayer", name = "King Slayer", rule = { stat = "checkmates", atLeast = 25 } },
+	{ id = "throwing", name = "Grandmaster of Throwing", rule = { stat = "lostWinning", atLeast = 10 } },
+	{ id = "therapist", name = "Unpaid Chess Therapist", rule = { stat = "games", atLeast = 200 } },
+	{ id = "ihatechess", name = "iHateChess", rule = { stat = "rating", atLeast = 1600 } },
+}
+
+Config.Progression = {
+	xpWin = 30,
+	xpDraw = 15,
+	xpLoss = 10,
+	xpPuzzle = 8,
+	xpBrilliant = 10,
+	xpPerLevel = 150,
+	coinsWin = 10,
+	coinsLoss = 3,
+	coinsDailyPuzzle = 15,
+	seasonLengthDays = 42,
+	seasonEpoch = 1765152000, -- 2025-12-08 00:00 UTC, season 1 start
+}
+
+-- Cosmetics only. price in coins (earned by playing). robuxProductId 0 = not sold for Robux.
+Config.Cosmetics = {
+	{ id = "board_classic", kind = "board", name = "Classic Green", price = 0 },
+	{ id = "board_walnut", kind = "board", name = "Walnut", price = 150 },
+	{ id = "board_midnight", kind = "board", name = "Midnight", price = 300 },
+	{ id = "board_cream", kind = "board", name = "iHateChess Cream", price = 250 },
+	{ id = "pieces_glyph", kind = "pieces", name = "Classic", price = 0 },
+	{ id = "pieces_papercut", kind = "pieces", name = "Papercut", price = 400 },
+	{ id = "mate_fire", kind = "mateFx", name = "Burning Board", price = 500 },
+	{ id = "mate_confetti", kind = "mateFx", name = "Confetti", price = 200 },
+	{ id = "frame_gold", kind = "frame", name = "Gold Frame", price = 350 },
+	{ id = "sounds_meme", kind = "sounds", name = "Meme Sound Pack", price = 300 },
+}
+Config.DefaultEquip = { board = "board_classic", pieces = "pieces_glyph", mateFx = "mate_confetti", frame = "", sounds = "" }
+
+Config.Boards = {
+	board_classic = { light = "#EEEED2", dark = "#769656" },
+	board_walnut = { light = "#E9C99A", dark = "#8A5A2B" },
+	board_midnight = { light = "#5A6478", dark = "#2A3142" },
+	board_cream = { light = "#F3E3BF", dark = "#A4161A" },
+}
+
+Config.Net = {
+	maxActionsPerSecond = 8,
+	burst = 16,
+	maxPayloadString = 64,
+}
+
+Config.Match = {
+	disconnectGraceSeconds = 60,
+	abortIfNoFirstMoveSeconds = 30,
+	rematchWindowSeconds = 20,
+	drawOfferCooldownMoves = 3,
+}
+
+Config.Data = {
+	storeName = "iHateChess_Player_v1",
+	leaderboardStore = "iHateChess_Rating_v1",
+	autosaveSeconds = 120,
+	retries = 3,
+}
+
+Config.UI = {
+	fontDisplay = "Bangers", -- Enum.Font name; Anton is not a Roblox font
+	fontBody = "GothamMedium",
+	colors = {
+		bg = "#12100E",
+		panel = "#1D1916",
+		panel2 = "#272220",
+		ink = "#F3E3BF",
+		muted = "#A89A85",
+		accent = "#8A5A2B",
+		red = "#A4161A",
+		good = "#81B64C",
+	},
+}
+
+-- Effects the player can switch off in settings (all on by default, off in ranked if competitive mode).
+Config.DefaultSettings = { banners = true, emoji = true, shake = true, sounds = true, zoom = true, competitive = false }
+
+return Config
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000006"><Properties><string name="Name">Elo</string><ProtectedString name="Source"><![CDATA[-- Rating maths: expected score, Elo update with floor, rank lookup, matchmaking window.
+local Config = require(script and script.Parent.Config or "Config")
+
+local R = Config.Rating
+local Elo = {}
+
+-- Expected score of a player rated `a` against `b`.
+function Elo.expected(a, b)
+	return 1 / (1 + 10 ^ ((b - a) / 400))
+end
+
+-- score: 1 win, 0.5 draw, 0 loss. games: games played before this one (picks K).
+-- Returns new rating and the change actually applied (after the floor).
+function Elo.update(rating, opponent, score, games)
+	local k = (games or 0) < R.kNewGames and R.kNew or R.k
+	local delta = math.floor(k * (score - Elo.expected(rating, opponent)) + 0.5)
+	local new = math.max(R.floor, rating + delta)
+	return new, new - rating
+end
+
+-- Highest Config.Ranks entry whose min <= rating.
+function Elo.rank(rating)
+	local best = Config.Ranks[1]
+	for _, r in ipairs(Config.Ranks) do
+		if rating >= r.min then
+			best = r
+		end
+	end
+	return best
+end
+
+-- Rating window for a player who has waited `seconds` in the queue.
+function Elo.window(seconds)
+	return math.min(R.matchWindowMax, R.matchWindowStart + seconds * R.matchWindowGrowth)
+end
+
+return Elo
+]]></ProtectedString></Properties></Item></Item></Item><Item class="ServerScriptService" referent="RBX00000011"><Properties><string name="Name">ServerScriptService</string></Properties><Item class="Folder" referent="RBX0000000C"><Properties><string name="Name">Server</string></Properties><Item class="ModuleScript" referent="RBX00000009"><Properties><string name="Name">Progression</string><ProtectedString name="Source"><![CDATA[-- Profile maths: default profile, XP/levels, streaks, coins, titles, daily challenges, seasons,
+-- per-game stats from a review. Pure (no Roblox services) so tests run anywhere.
+local Config = require(script and game:GetService("ReplicatedStorage").Shared.Config or "Config")
+
+local P = Config.Progression
+local DAY = 86400
+local HISTORY_MAX = 20 -- ponytail: move to Config.Data if it ever needs tuning
+
+-- Daily challenge pool. Each stat appears once, so one bump completes at most one challenge.
+-- ponytail: lives here, not in Config, because only Progression reads it; the lead may move it.
+local CHALLENGES = {
+	{ id = "win2", text = "Win 2 games", stat = "wins", goal = 2, coins = 20 },
+	{ id = "fork", text = "Play a fork", stat = "forks", goal = 1, coins = 15 },
+	{ id = "daily", text = "Solve the daily puzzle", stat = "dailyPuzzle", goal = 1, coins = 10 },
+	{ id = "play3", text = "Play 3 games", stat = "games", goal = 3, coins = 15 },
+	{ id = "mate", text = "Checkmate someone", stat = "checkmates", goal = 1, coins = 15 },
+	{ id = "promote", text = "Promote a pawn", stat = "promotions", goal = 1, coins = 15 },
+	{ id = "brilliant", text = "Play a brilliant move", stat = "brilliants", goal = 1, coins = 25 },
+	{ id = "puzzles5", text = "Solve 5 puzzles", stat = "puzzles", goal = 5, coins = 15 },
+}
+
+local Progression = {}
+Progression.challenges = CHALLENGES
+
+local function copy(t)
+	local c = {}
+	for k, v in pairs(t) do
+		c[k] = v
+	end
+	return c
+end
+
+function Progression.newProfile()
+	return {
+		version = 1,
+		rating = Config.Rating.start,
+		games = 0, wins = 0, losses = 0, draws = 0,
+		streak = 0, bestStreak = 0,
+		xp = 0, level = 1, coins = 0,
+		stats = {}, -- blunders, forks, queenSacs, checkmates, promotions, lostWinning, brilliants, puzzles, rushBest
+		titles = {}, -- [titleId] = true
+		title = "", -- shown title id (latest unlocked)
+		equipped = copy(Config.DefaultEquip),
+		owned = {}, -- [itemId] = true; price-0 items are always owned
+		history = {}, -- newest first: {opponent, result, delta, pgn, mode, time}
+		daily = { date = "", puzzleDone = false, puzzleFailed = false, challenges = {} },
+		season = 0, seasonXp = 0,
+		settings = copy(Config.DefaultSettings),
+		receipts = {}, -- processed Robux receipt ids (unused while product ids are 0)
+	}
+end
+
+-- Fill fields missing from an older saved profile (one level deep for nested tables).
+function Progression.reconcile(profile)
+	for k, v in pairs(Progression.newProfile()) do
+		if profile[k] == nil then
+			profile[k] = v
+		elseif type(v) == "table" and type(profile[k]) == "table" and k ~= "history" then
+			for k2, v2 in pairs(v) do
+				if profile[k][k2] == nil then
+					profile[k][k2] = v2
+				end
+			end
+		end
+	end
+	return profile
+end
+
+function Progression.level(xp)
+	return math.floor(xp / P.xpPerLevel) + 1
+end
+
+function Progression.season(now)
+	return math.floor((now - P.seasonEpoch) / (P.seasonLengthDays * DAY)) + 1
+end
+
+function Progression.dateKey(now)
+	local d = os.date("!*t", now)
+	return string.format("%04d-%02d-%02d", d.year, d.month, d.day)
+end
+
+function Progression.challengeDef(id)
+	for _, c in ipairs(CHALLENGES) do
+		if c.id == id then
+			return c
+		end
+	end
+	return nil
+end
+
+-- 3 distinct challenges, deterministic from the UTC day number (Park-Miller LCG).
+function Progression.dailyChallenges(now)
+	local s = math.floor(now / DAY) % 2147483646 + 1
+	local picks, used = {}, {}
+	while #picks < 3 do
+		s = (s * 16807) % 2147483647
+		local i = s % #CHALLENGES + 1
+		if not used[i] then
+			used[i] = true
+			picks[#picks + 1] = CHALLENGES[i]
+		end
+	end
+	return picks
+end
+
+-- New UTC day resets dailies; new season resets season XP.
+function Progression.rollover(profile, now)
+	local date = Progression.dateKey(now)
+	if profile.daily.date ~= date then
+		local list = {}
+		for _, c in ipairs(Progression.dailyChallenges(now)) do
+			list[#list + 1] = { id = c.id, progress = 0, done = false }
+		end
+		profile.daily = { date = date, puzzleDone = false, puzzleFailed = false, challenges = list }
+	end
+	local season = Progression.season(now)
+	if profile.season ~= season then
+		profile.season = season
+		profile.seasonXp = 0
+	end
+end
+
+-- Advance today's challenges that count `stat`. Returns the defs completed by this call.
+function Progression.track(profile, stat, n, now)
+	Progression.rollover(profile, now)
+	local done = {}
+	if not n or n <= 0 then
+		return done
+	end
+	for _, c in ipairs(profile.daily.challenges) do
+		local def = Progression.challengeDef(c.id)
+		if def and def.stat == stat and not c.done then
+			c.progress = math.min(def.goal, c.progress + n)
+			if c.progress >= def.goal then
+				c.done = true
+				profile.coins = profile.coins + def.coins
+				done[#done + 1] = def
+			end
+		end
+	end
+	return done
+end
+
+local function statValue(profile, stat)
+	local v = profile[stat]
+	if type(v) ~= "number" then
+		v = profile.stats[stat]
+	end
+	return v or 0
+end
+
+-- Unlock titles whose rule now holds. Returns newly unlocked Config.Titles entries.
+function Progression.checkTitles(profile)
+	local got = {}
+	for _, t in ipairs(Config.Titles) do
+		if not profile.titles[t.id] and statValue(profile, t.rule.stat) >= t.rule.atLeast then
+			profile.titles[t.id] = true
+			profile.title = t.id
+			got[#got + 1] = t
+		end
+	end
+	return got
+end
+
+function Progression.titleName(id)
+	for _, t in ipairs(Config.Titles) do
+		if t.id == id then
+			return t.name
+		end
+	end
+	return ""
+end
+
+local function addXp(profile, xp)
+	local before = profile.level
+	profile.xp = profile.xp + xp
+	profile.seasonXp = (profile.seasonXp or 0) + xp
+	profile.level = Progression.level(profile.xp)
+	return profile.level > before
+end
+
+local function append(dst, src)
+	for _, v in ipairs(src) do
+		dst[#dst + 1] = v
+	end
+end
+
+-- r = {result = "win"|"loss"|"draw", ranked, ratingDelta, opponent, pgn, mode}
+-- Returns {titles = {...}, challenges = {...}, levelUp = bool}.
+function Progression.applyResult(profile, r, now)
+	Progression.rollover(profile, now)
+	local out = { titles = {}, challenges = {}, levelUp = false }
+	profile.games = profile.games + 1
+	local xp, coins
+	if r.result == "win" then
+		profile.wins = profile.wins + 1
+		profile.streak = profile.streak + 1
+		profile.bestStreak = math.max(profile.bestStreak, profile.streak)
+		xp, coins = P.xpWin, P.coinsWin
+	elseif r.result == "draw" then
+		profile.draws = profile.draws + 1
+		profile.streak = 0
+		xp, coins = P.xpDraw, math.floor((P.coinsWin + P.coinsLoss) / 2)
+	else
+		profile.losses = profile.losses + 1
+		profile.streak = 0
+		xp, coins = P.xpLoss, P.coinsLoss
+	end
+	local delta = 0
+	if r.ranked and r.ratingDelta then
+		local new = math.max(Config.Rating.floor, profile.rating + r.ratingDelta)
+		delta = new - profile.rating
+		profile.rating = new
+	end
+	profile.coins = profile.coins + coins
+	out.levelUp = addXp(profile, xp)
+	table.insert(profile.history, 1, {
+		opponent = r.opponent or "?", result = r.result, delta = delta,
+		pgn = r.pgn or "", mode = r.mode or "", time = now,
+	})
+	while #profile.history > HISTORY_MAX do
+		table.remove(profile.history)
+	end
+	append(out.challenges, Progression.track(profile, "games", 1, now))
+	if r.result == "win" then
+		append(out.challenges, Progression.track(profile, "wins", 1, now))
+	end
+	append(out.titles, Progression.checkTitles(profile))
+	return out
+end
+
+-- stats = {blunders = n, forks = n, ...} (from gameStats or puzzles). Same return shape.
+function Progression.applyStats(profile, stats, now)
+	Progression.rollover(profile, now)
+	local out = { titles = {}, challenges = {}, levelUp = false }
+	for k, v in pairs(stats) do
+		if v > 0 then
+			profile.stats[k] = (profile.stats[k] or 0) + v
+			append(out.challenges, Progression.track(profile, k, v, now))
+		end
+	end
+	if (stats.brilliants or 0) > 0 then
+		out.levelUp = addXp(profile, stats.brilliants * P.xpBrilliant)
+	end
+	append(out.titles, Progression.checkTitles(profile))
+	return out
+end
+
+local function has(list, id)
+	for _, v in ipairs(list or {}) do
+		if v == id then
+			return true
+		end
+	end
+	return false
+end
+
+-- review: list of {color, label, events, evalAfter (mover POV), promo}. result: "win"|"loss"|"draw".
+function Progression.gameStats(review, color, result)
+	local s = { blunders = 0, brilliants = 0, forks = 0, queenSacs = 0, promotions = 0, checkmates = 0, lostWinning = 0 }
+	local wasWinning = false
+	for _, r in ipairs(review) do
+		if r.color == color then
+			if r.label == "Blunder" then
+				s.blunders = s.blunders + 1
+			elseif r.label == "Brilliant" then
+				s.brilliants = s.brilliants + 1
+			end
+			if has(r.events, "DOUBLE_FORK") or has(r.events, "TRIPLE_FORK") then
+				s.forks = s.forks + 1
+			end
+			if has(r.events, "QUEEN_SAC") then
+				s.queenSacs = s.queenSacs + 1
+			end
+			if has(r.events, "CHECKMATE") then
+				s.checkmates = s.checkmates + 1
+			end
+			if r.promo then
+				s.promotions = s.promotions + 1
+			end
+			if (r.evalAfter or 0) >= Config.Analysis.decided then
+				wasWinning = true
+			end
+		end
+	end
+	if result == "loss" and wasWinning then
+		s.lostWinning = 1
+	end
+	return s
+end
+
+return Progression
+]]></ProtectedString></Properties></Item><Item class="Folder" referent="RBX0000000B"><Properties><string name="Name">World</string></Properties><Item class="ModuleScript" referent="RBX0000000A"><Properties><string name="Name">Lobby</string><ProtectedString name="Source"><![CDATA[-- Procedural lobby hall (no Studio file, no asset ids). Server calls Lobby.build() once.
+-- Server hooks: Lobby.onTableFilled(white, black, tableId), Lobby.onPrompt(player, kind),
+-- Lobby.promptFired (BindableEvent, same args), Lobby.setLeaderboard(rows), Lobby.tables.
+-- kinds: "puzzle" "ai" "shop" "spectate" "ranked".
+local Players = game:GetService("Players")
+local Lighting = game:GetService("Lighting")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
+
+local Lobby = {}
+Lobby.tables = {} -- { {model=, seatWhite=, seatBlack=, id=, prompt=, busy=} }
+Lobby.onTableFilled = nil
+Lobby.onPrompt = nil
+Lobby.promptFired = Instance.new("BindableEvent")
+Lobby._built = false
+Lobby._rows = nil
+Lobby._lb = nil -- leaderboard labels
+
+local V = Vector3.new
+local hex = Color3.fromHex
+local C = {
+	cream = hex("#F3E3BF"), ink = hex("#23110D"), walnut = hex("#8A5A2B"), red = hex("#A4161A"),
+	neon = hex("#FF2A2A"), teal = hex("#1BACA6"), gold = hex("#F7C631"), floor = hex("#2E1A12"),
+}
+local DISPLAY = Enum.Font[Config.UI.fontDisplay]
+local BODY = Enum.Font[Config.UI.fontBody]
+local NEON = Enum.Material.Neon
+
+local function part(parent, name, size, cf, color, mat, collide)
+	local p = Instance.new("Part")
+	p.Name = name
+	p.Anchored = true
+	p.Size = size
+	p.CFrame = typeof(cf) == "Vector3" and CFrame.new(cf) or cf
+	p.Color = color
+	p.Material = mat or Enum.Material.SmoothPlastic
+	p.CanCollide = collide ~= false
+	p.CastShadow = size.Magnitude > 20 -- ponytail: only big pieces cast shadows (mobile perf)
+	p.Parent = parent
+	return p
+end
+
+local function light(parent, color, brightness, range)
+	local l = Instance.new("PointLight")
+	l.Color = color
+	l.Brightness = brightness
+	l.Range = range
+	l.Shadows = false
+	l.Parent = parent
+end
+
+local function surface(p, face, w, h)
+	local g = Instance.new("SurfaceGui")
+	g.Face = face
+	g.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+	g.CanvasSize = Vector2.new(w, h)
+	g.LightInfluence = 0
+	g.Parent = p
+	return g
+end
+
+local function text(parent, txt, color, font, x, y, w, h, align)
+	local l = Instance.new("TextLabel")
+	l.BackgroundTransparency = 1
+	l.Position = UDim2.fromScale(x, y)
+	l.Size = UDim2.fromScale(w, h)
+	l.Text = txt
+	l.TextColor3 = color
+	l.Font = font
+	l.TextScaled = true
+	l.RichText = true
+	l.TextXAlignment = align or Enum.TextXAlignment.Center
+	l.Parent = parent
+	return l
+end
+
+local function rankColor(name)
+	for _, r in ipairs(Config.Ranks) do
+		if r.name == name then
+			return hex(r.color)
+		end
+	end
+	return C.cream
+end
+
+local function prompt(parent, action, object, kind)
+	local pp = Instance.new("ProximityPrompt")
+	pp.ActionText = action
+	pp.ObjectText = object
+	pp.MaxActivationDistance = 12
+	pp.RequiresLineOfSight = false
+	pp.HoldDuration = 0.2
+	pp.Parent = parent
+	if kind then
+		pp.Triggered:Connect(function(player)
+			Lobby.promptFired:Fire(player, kind)
+			if Lobby.onPrompt then
+				Lobby.onPrompt(player, kind)
+			end
+		end)
+	end
+	return pp
+end
+
+-- Counter + two posts + glowing sign, all facing `target`. Returns its CFrame.
+local function kiosk(root, name, pos, target, title, sub, accent, kind, action)
+	local cf = CFrame.lookAt(pos, V(target.X, pos.Y, target.Z))
+	local counter = part(root, name .. "Counter", V(7, 3.4, 3), cf * CFrame.new(0, 1.7, 0), C.walnut, Enum.Material.Wood)
+	part(root, name .. "Trim", V(7.2, 0.25, 0.25), cf * CFrame.new(0, 3.45, -1.5), accent, NEON, false)
+	for s = -1, 1, 2 do
+		part(root, name .. "Post", V(0.5, 7, 0.5), cf * CFrame.new(s * 4.2, 3.5, 0), C.ink)
+	end
+	local screen = part(root, name .. "Sign", V(9, 4, 0.5), cf * CFrame.new(0, 7.8, 0), C.ink)
+	local g = surface(screen, Enum.NormalId.Front, 900, 400)
+	text(g, title, C.cream, DISPLAY, 0, 0.05, 1, 0.6)
+	text(g, sub, accent, BODY, 0, 0.68, 1, 0.26)
+	prompt(counter, action, title, kind)
+	return cf, counter
+end
+
+local function buildHall(root)
+	part(root, "Floor", V(164, 1, 164), V(0, -0.5, 0), C.floor, Enum.Material.WoodPlanks)
+	part(root, "Ceiling", V(164, 1, 164), V(0, 31, 0), C.ink)
+	part(root, "WallN", V(164, 30, 2), V(0, 15, -80), C.ink, Enum.Material.Concrete)
+	part(root, "WallS", V(164, 30, 2), V(0, 15, 80), C.ink, Enum.Material.Concrete)
+	part(root, "WallW", V(2, 30, 164), V(-80, 15, 0), C.ink, Enum.Material.Concrete)
+	part(root, "WallE", V(2, 30, 164), V(80, 15, 0), C.ink, Enum.Material.Concrete)
+	-- red cove neon under the ceiling
+	part(root, "CoveN", V(158, 0.5, 0.5), V(0, 27, -78.7), C.red, NEON, false)
+	part(root, "CoveS", V(158, 0.5, 0.5), V(0, 27, 78.7), C.red, NEON, false)
+	part(root, "CoveW", V(0.5, 0.5, 158), V(-78.7, 27, 0), C.red, NEON, false)
+	part(root, "CoveE", V(0.5, 0.5, 158), V(78.7, 27, 0), C.red, NEON, false)
+	part(root, "Runner", V(12, 0.1, 40), V(0, 0.05, 40), hex("#5A0E10"), Enum.Material.Fabric, false)
+	for _, x in ipairs({ -30, 0, 30 }) do
+		local lamp = part(root, "Lamp", V(3, 0.4, 3), V(x, 29.6, -25), C.cream, NEON, false)
+		light(lamp, C.cream, 0.8, 45)
+	end
+
+	local spawn = Instance.new("SpawnLocation")
+	spawn.Name = "SpawnPad"
+	spawn.Anchored = true
+	spawn.Size = V(12, 1, 12)
+	spawn.CFrame = CFrame.new(0, 0.5, 58) -- faces -Z, toward the sign
+	spawn.Color = C.walnut
+	spawn.Material = Enum.Material.Wood
+	spawn.Neutral = true
+	spawn.Duration = 0
+	spawn.Parent = root
+	part(root, "SpawnRing", V(12.4, 0.2, 12.4), V(0, 0.1, 58), C.red, NEON, false)
+
+	-- big neon sign on the north wall
+	local sign = part(root, "NeonSign", V(60, 12, 1), V(0, 20, -78.5), C.ink)
+	local g = surface(sign, Enum.NormalId.Back, 1000, 200)
+	text(g, 'iHATE<font color="#FF3B3B">CHESS</font>', C.cream, DISPLAY, 0, 0.03, 1, 0.94)
+	for _, y in ipairs({ 14, 26 }) do
+		part(root, "SignFrame", V(61, 0.5, 0.6), V(0, y, -77.8), C.neon, NEON, false)
+	end
+	for _, x in ipairs({ -30.25, 30.25 }) do
+		part(root, "SignFrame", V(0.5, 12.5, 0.6), V(x, 20, -77.8), C.neon, NEON, false)
+	end
+	light(root.SignFrame, C.neon, 1.5, 40)
+end
+
+local function check(t)
+	local function who(seat)
+		local h = seat.Occupant
+		return h and Players:GetPlayerFromCharacter(h.Parent)
+	end
+	local a, b = who(t.seatWhite), who(t.seatBlack)
+	t.prompt.Enabled = not (t.seatWhite.Occupant and t.seatBlack.Occupant)
+	if a and b and a ~= b then
+		if not t.busy then
+			t.busy = true
+			if Lobby.onTableFilled then
+				task.spawn(Lobby.onTableFilled, a, b, t.id)
+			end
+		end
+	else
+		t.busy = false
+	end
+end
+
+local function buildTable(root, i, cx, cz)
+	local m = Instance.new("Model")
+	m.Name = "Table" .. i
+	m.Parent = root
+	local B = Config.Boards.board_walnut
+	local light_, dark = hex(B.light), hex(B.dark)
+	part(m, "Pedestal", V(1.4, 3.1, 1.4), V(cx, 1.55, cz), C.ink)
+	local top = part(m, "Top", V(10.8, 0.5, 10.8), V(cx, 3.35, cz), C.walnut, Enum.Material.Wood)
+	part(m, "Underglow", V(11.2, 0.15, 11.2), V(cx, 3.05, cz), C.teal, NEON, false)
+	part(m, "BoardBase", V(8.8, 0.2, 8.8), V(cx, 3.7, cz), light_)
+	-- a1 (file 0, rank 0) is dark and sits on White's side (+Z, White at the near edge)
+	for f = 0, 7 do
+		for r = 0, 7 do
+			if (f + r) % 2 == 0 then
+				part(m, "Sq", V(1.1, 0.1, 1.1), V(cx + (f - 3.5) * 1.1, 3.85, cz + (3.5 - r) * 1.1), dark, nil, false)
+			end
+		end
+	end
+	local function seat(name, zoff)
+		local s = Instance.new("Seat")
+		s.Name = name
+		s.Anchored = true
+		s.Size = V(2.4, 0.4, 2.4)
+		s.CFrame = CFrame.lookAt(V(cx, 2.2, cz + zoff), V(cx, 2.2, cz))
+		s.Color = C.red
+		s.Material = Enum.Material.Fabric
+		s.CastShadow = false
+		s.Parent = m
+		part(m, "StoolLeg", V(0.8, 2, 0.8), V(cx, 1, cz + zoff), C.ink)
+		return s
+	end
+	local t = { model = m, id = i, busy = false }
+	t.seatWhite = seat("SeatWhite", 6.8)
+	t.seatBlack = seat("SeatBlack", -6.8)
+	t.prompt = prompt(top, "Play here", "Table " .. i, nil)
+	t.prompt.Triggered:Connect(function(player)
+		local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+		if not hum or hum.Health <= 0 or hum.SeatPart then
+			return
+		end
+		local s = (not t.seatWhite.Occupant and t.seatWhite) or (not t.seatBlack.Occupant and t.seatBlack) or nil
+		if s then
+			s:Sit(hum)
+		end
+	end)
+	t.seatWhite:GetPropertyChangedSignal("Occupant"):Connect(function() check(t) end)
+	t.seatBlack:GetPropertyChangedSignal("Occupant"):Connect(function() check(t) end)
+	Lobby.tables[#Lobby.tables + 1] = t
+end
+
+local function buildZones(root)
+	-- Ranked arena: raised red platform
+	part(root, "RankedPlatform", V(30, 2, 30), V(58, 1, -45), hex("#3A0F10"))
+	local edge
+	for _, z in ipairs({ -59.75, -30.25 }) do
+		edge = part(root, "RankedEdge", V(30, 0.25, 0.5), V(58, 2.1, z), C.neon, NEON, false)
+	end
+	for _, x in ipairs({ 43.25, 72.75 }) do
+		part(root, "RankedEdge", V(0.5, 0.25, 30), V(x, 2.1, -45), C.neon, NEON, false)
+	end
+	light(edge, C.neon, 1.5, 30)
+	kiosk(root, "Ranked", V(58, 2, -45), V(0, 0, 55), "RANKED ARENA", "Climb the ladder", C.neon, "ranked", "Queue ranked")
+
+	-- Daily puzzle + training (west side), shop (south east)
+	kiosk(root, "Puzzle", V(-55, 0, 25), V(0, 0, 25), "DAILY PUZZLE", "New one every day", C.gold, "puzzle", "Solve")
+	local cf = kiosk(root, "Training", V(-55, 0, 50), V(0, 0, 50), "TRAINING", "Fight the bot", C.teal, "ai", "Play the bot")
+	part(root, "DummyBase", V(2.4, 0.6, 2.4), cf * CFrame.new(8, 0.3, 0), C.walnut)
+	part(root, "DummyBody", V(2, 3, 1), cf * CFrame.new(8, 2.1, 0), C.ink)
+	part(root, "DummyHead", V(1.6, 1.6, 1.6), cf * CFrame.new(8, 4.4, 0), C.cream)
+	for _, x in ipairs({ -0.4, 0.4 }) do
+		part(root, "DummyEye", V(0.3, 0.3, 0.1), cf * CFrame.new(8 + x, 4.5, -0.85), C.neon, NEON, false)
+	end
+	local _, shop = kiosk(root, "Shop", V(50, 0, 55), V(0, 0, 55), "SHOP", "Cosmetics only", C.cream, "shop", "Browse")
+	light(shop, C.cream, 0.8, 30)
+
+	-- Leaderboard wall (west wall, faces +X)
+	local lb = part(root, "LeaderboardWall", V(1, 24, 40), V(-78.5, 15, -35), C.ink)
+	part(root, "LeaderboardTrim", V(1.2, 0.4, 40.6), V(-78.4, 27.2, -35), C.neon, NEON, false)
+	part(root, "LeaderboardTrim", V(1.2, 0.4, 40.6), V(-78.4, 2.8, -35), C.neon, NEON, false)
+	local g = surface(lb, Enum.NormalId.Right, 800, 480)
+	text(g, "TOP 10", C.cream, DISPLAY, 0, 0.01, 1, 0.12)
+	Lobby._lb = {}
+	for i = 1, 10 do
+		local y = 0.14 + (i - 1) * 0.085
+		Lobby._lb[i] = {
+			left = text(g, "", C.cream, BODY, 0.04, y, 0.56, 0.08, Enum.TextXAlignment.Left),
+			right = text(g, "", C.cream, BODY, 0.62, y, 0.34, 0.08, Enum.TextXAlignment.Right),
+		}
+	end
+
+	-- Spectator screen (east wall, faces -X) + two benches
+	part(root, "ScreenGlow", V(0.5, 22, 38), V(78.6, 14, 10), C.red, NEON, false)
+	local scr = part(root, "BigScreen", V(1, 20, 36), V(78.2, 14, 10), C.ink)
+	local sg = surface(scr, Enum.NormalId.Left, 900, 500)
+	text(sg, "LIVE MATCHES", C.cream, DISPLAY, 0, 0.1, 1, 0.4)
+	text(sg, "Take a seat and press Spectate", C.gold, BODY, 0, 0.55, 1, 0.12)
+	for n, x in ipairs({ 58, 66 }) do
+		local seat = part(root, "Bench", V(2.4, 0.6, 18), V(x, 1.7, 10), C.walnut, Enum.Material.Wood)
+		part(root, "BenchBack", V(0.5, 2.2, 18), V(x - 1.4, 2.9, 10), C.walnut, Enum.Material.Wood)
+		part(root, "BenchLeg", V(2, 1.4, 0.6), V(x, 0.7, 2), C.ink)
+		part(root, "BenchLeg", V(2, 1.4, 0.6), V(x, 0.7, 18), C.ink)
+		if n == 2 then
+			prompt(seat, "Spectate", "Live matches", "spectate")
+		end
+	end
+end
+
+local function buildLighting()
+	local function ensure(class)
+		local o = Lighting:FindFirstChildOfClass(class)
+		if not o then
+			o = Instance.new(class)
+			o.Parent = Lighting
+		end
+		return o
+	end
+	Lighting.ClockTime = 0
+	Lighting.Brightness = 1
+	Lighting.Ambient = Color3.fromRGB(46, 38, 34)
+	Lighting.OutdoorAmbient = Color3.fromRGB(46, 38, 34)
+	Lighting.ExposureCompensation = 0.3
+	local a = ensure("Atmosphere")
+	a.Density = 0.3
+	a.Offset = 0.1
+	a.Color = hex("#3A2418")
+	a.Decay = C.ink
+	a.Glare = 0
+	a.Haze = 1.5
+	local cc = ensure("ColorCorrectionEffect")
+	cc.Contrast = 0.1
+	cc.Saturation = 0.05
+	cc.TintColor = Color3.fromRGB(255, 240, 222)
+	local b = ensure("BloomEffect")
+	b.Intensity = 0.5
+	b.Size = 20
+	b.Threshold = 1.2
+end
+
+local function nametag(player)
+	local function mk(char)
+		local head = char:WaitForChild("Head", 10)
+		if not head then
+			return
+		end
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum then
+			hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+		end
+		local bb = Instance.new("BillboardGui")
+		bb.Name = "Nametag"
+		bb.Size = UDim2.fromOffset(180, 50)
+		bb.StudsOffset = V(0, 2.6, 0)
+		bb.MaxDistance = 70
+		bb.Adornee = head
+		local t1 = text(bb, "", C.gold, BODY, 0, 0, 1, 0.4)
+		local t2 = text(bb, "", C.cream, DISPLAY, 0, 0.4, 1, 0.6)
+		local function upd()
+			t1.Text = tostring(player:GetAttribute("Title") or "")
+			local rk, rt = player:GetAttribute("Rank"), player:GetAttribute("Rating")
+			t2.Text = (rk and tostring(rk) or "") .. (rt and (" " .. tostring(rt)) or "")
+			t2.TextColor3 = rankColor(rk)
+		end
+		upd()
+		local conns = {}
+		for _, k in ipairs({ "Title", "Rank", "Rating" }) do
+			conns[#conns + 1] = player:GetAttributeChangedSignal(k):Connect(upd)
+		end
+		bb.Destroying:Connect(function()
+			for _, c in ipairs(conns) do
+				c:Disconnect()
+			end
+		end)
+		bb.Parent = head
+	end
+	if player.Character then
+		task.spawn(mk, player.Character)
+	end
+	player.CharacterAdded:Connect(mk)
+end
+
+local function refresh()
+	if not Lobby._lb then
+		return
+	end
+	for i = 1, 10 do
+		local r = Lobby._rows and Lobby._rows[i]
+		local row = Lobby._lb[i]
+		row.left.Text = i .. ". " .. (r and tostring(r.name) or "---")
+		row.right.Text = r and (tostring(r.rating) .. (type(r.rank) == "string" and ("  " .. r.rank) or "")) or ""
+		row.right.TextColor3 = r and rankColor(r.rank) or C.cream
+	end
+end
+
+function Lobby.setLeaderboard(rows)
+	Lobby._rows = rows
+	refresh()
+end
+
+function Lobby.build()
+	if Lobby._built then
+		return Lobby.root
+	end
+	Lobby._built = true
+	local old = workspace:FindFirstChild("Lobby")
+	if old then
+		old:Destroy()
+	end
+	local root = Instance.new("Folder")
+	root.Name = "Lobby"
+	buildHall(root)
+	local i = 0
+	for _, z in ipairs({ -40, -10 }) do
+		for _, x in ipairs({ -30, 0, 30 }) do
+			i = i + 1
+			buildTable(root, i, x, z)
+		end
+	end
+	buildZones(root)
+	root.Parent = workspace
+	Lobby.root = root
+	buildLighting()
+	refresh()
+	Players.PlayerAdded:Connect(nametag)
+	for _, p in ipairs(Players:GetPlayers()) do
+		nametag(p)
+	end
+	return root
+end
+
+return Lobby
+]]></ProtectedString></Properties></Item></Item></Item><Item class="Folder" referent="RBX00000010"><Properties><string name="Name">Tests</string></Properties><Item class="ModuleScript" referent="RBX0000000D"><Properties><string name="Name">Elo.spec</string><ProtectedString name="Source"><![CDATA[-- Elo maths. Pure: runs in Studio (ServerScriptService.Tests) or a plain Lua 5.1 runner.
+local Elo = require(script and game:GetService("ReplicatedStorage").Shared.Elo or "Elo")
+local Config = require(script and game:GetService("ReplicatedStorage").Shared.Config or "Config")
+
+return function(t)
+	t.test("expected score of equal ratings is one half", function()
+		t.eq(Elo.expected(1200, 1200), 0.5)
+	end)
+
+	t.test("expected score 400 points down is 1/11", function()
+		t.ok(math.abs(Elo.expected(1000, 1400) - 1 / 11) < 1e-9, "1/11")
+	end)
+
+	t.test("new player beating an equal gains kNew/2", function()
+		local new, delta = Elo.update(800, 800, 1, 0)
+		t.eq(delta, Config.Rating.kNew / 2)
+		t.eq(new, 800 + Config.Rating.kNew / 2)
+	end)
+
+	t.test("established player uses k", function()
+		local _, delta = Elo.update(1500, 1500, 0, Config.Rating.kNewGames)
+		t.eq(delta, -Config.Rating.k / 2)
+	end)
+
+	t.test("draw between equals changes nothing", function()
+		local new, delta = Elo.update(1000, 1000, 0.5, 50)
+		t.eq(new, 1000)
+		t.eq(delta, 0)
+	end)
+
+	t.test("upset win against a stronger player is worth more", function()
+		local _, up = Elo.update(1000, 1400, 1, 50)
+		local _, even = Elo.update(1000, 1000, 1, 50)
+		t.ok(up > even, "upset bonus")
+		t.eq(up, 22) -- 24 * (1 - 1/11) = 21.8 -> 22
+	end)
+
+	t.test("rating never drops below the floor", function()
+		local f = Config.Rating.floor
+		local new, delta = Elo.update(f + 5, f + 5, 0, 50)
+		t.eq(new, f)
+		t.eq(delta, -5)
+	end)
+
+	t.test("rank names by rating", function()
+		t.eq(Elo.rank(0).name, "Wood")
+		t.eq(Elo.rank(800).name, "Bronze")
+		t.eq(Elo.rank(1299).name, "Silver")
+		t.eq(Elo.rank(1300).name, "Gold")
+		t.eq(Elo.rank(5000).name, "Grandmaster of Throwing")
+	end)
+
+	t.test("matchmaking window grows with waiting time and is capped", function()
+		t.eq(Elo.window(0), Config.Rating.matchWindowStart)
+		t.eq(Elo.window(10), Config.Rating.matchWindowStart + 10 * Config.Rating.matchWindowGrowth)
+		t.eq(Elo.window(100000), Config.Rating.matchWindowMax)
+	end)
+end
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX0000000E"><Properties><string name="Name">Engine.spec</string><ProtectedString name="Source"><![CDATA[-- Engine specs: rules (perft + targeted), search and analysis.
+-- Loads in Roblox (ServerScriptService.Tests) and in plain Lua 5.1 (tests/run_plain.lua).
+local Shared = script and game:GetService("ReplicatedStorage").Shared
+local Board = require(Shared and Shared.Chess.Board or "Board")
+local Search = require(Shared and Shared.Chess.Search or "Search")
+local Analysis = require(Shared and Shared.Chess.Analysis or "Analysis")
+local Config = require(Shared and Shared.Config or "Config")
+
+local START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+local KIWIPETE = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq -"
+local POS3 = "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - -"
+
+local function perft(pos, depth)
+	local moves = pos:legalMoves()
+	if depth == 1 then
+		return #moves
+	end
+	local n = 0
+	for i = 1, #moves do
+		pos:make(moves[i])
+		n = n + perft(pos, depth - 1)
+		pos:unmake()
+	end
+	return n
+end
+
+local function playUci(pos, list)
+	for _, u in ipairs(list) do
+		local m = pos:find(Board.sq(u:sub(1, 2)), Board.sq(u:sub(3, 4)), u:sub(5, 5) ~= "" and u:sub(5, 5) or nil)
+		assert(m, "illegal test move " .. u)
+		pos:play(m)
+	end
+end
+
+local function move(pos, u)
+	return pos:find(Board.sq(u:sub(1, 2)), Board.sq(u:sub(3, 4)), u:sub(5, 5) ~= "" and u:sub(5, 5) or nil)
+end
+
+local function has(list, x)
+	for _, v in ipairs(list) do
+		if v == x then
+			return true
+		end
+	end
+	return false
+end
+
+return function(t)
+	-- Perft (standard published counts).
+	local function perftCase(name, fen, counts)
+		t.test("perft " .. name, function()
+			local pos = Board.new(fen)
+			for d, want in ipairs(counts) do
+				t.eq(perft(pos, d), want, name .. " depth " .. d)
+			end
+			t.eq(pos:fen(), Board.new(fen):fen(), "perft leaves the position unchanged")
+		end)
+	end
+	perftCase("start", nil, { 20, 400, 8902, 197281 })
+	perftCase("kiwipete", KIWIPETE, { 48, 2039, 97862 })
+	perftCase("position 3", POS3, { 14, 191, 2812, 43238 })
+
+	t.test("squares", function()
+		t.eq(Board.sq("a1"), 0)
+		t.eq(Board.sq("h1"), 7)
+		t.eq(Board.sq("a8"), 56)
+		t.eq(Board.sq("e4"), 28)
+		t.eq(Board.name(28), "e4")
+		t.eq(Board.sq("z9"), nil, "bad square name")
+	end)
+
+	t.test("fen round trip", function()
+		t.eq(Board.new():fen(), START)
+		t.eq(Board.new(KIWIPETE):fen(), KIWIPETE .. " 0 1")
+		local f = "rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq f6 0 3"
+		t.eq(Board.new(f):fen(), f)
+		t.eq(Board.new("4k3/8/8/8/8/8/8/R3K3 b Q - 12 40"):fen(), "4k3/8/8/8/8/8/8/R3K3 b Q - 12 40")
+	end)
+
+	t.test("at, turn, play and undo", function()
+		local pos = Board.new()
+		t.eq(pos:at(Board.sq("e1")), "wK")
+		t.eq(pos:at(Board.sq("e4")), nil)
+		t.eq(pos.turn, "w")
+		playUci(pos, { "e2e4" })
+		t.eq(pos:fen(), "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1")
+		t.eq(pos.turn, "b")
+		pos:undo()
+		t.eq(pos:fen(), START)
+	end)
+
+	t.test("clone is independent", function()
+		local a = Board.new()
+		local b = a:clone()
+		playUci(b, { "e2e4" })
+		t.eq(a:fen(), START)
+		b:undo()
+		t.eq(b:fen(), START, "clone keeps history for undo")
+	end)
+
+	t.test("castling allowed both sides", function()
+		local pos = Board.new("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1")
+		local k = move(pos, "e1g1")
+		local q = move(pos, "e1c1")
+		t.ok(k and k.castle == "K", "O-O")
+		t.ok(q and q.castle == "Q", "O-O-O")
+		t.eq(pos:san(k), "O-O")
+		t.eq(pos:san(q), "O-O-O")
+		pos:play(k)
+		t.eq(pos:fen(), "r3k2r/8/8/8/8/8/8/R4RK1 b kq - 1 1")
+		pos:undo()
+		pos:play(q)
+		t.eq(pos:fen(), "r3k2r/8/8/8/8/8/8/2KR3R b kq - 1 1")
+	end)
+
+	t.test("no castling through or out of check", function()
+		local through = Board.new("r3kr2/8/8/8/8/8/8/R3K2R w KQq - 0 1")
+		t.eq(move(through, "e1g1"), nil, "f1 attacked")
+		t.ok(move(through, "e1c1"), "queen side still fine")
+		local inCheck = Board.new("4r1k1/8/8/8/8/8/8/R3K2R w KQ - 0 1")
+		t.eq(move(inCheck, "e1g1"), nil, "in check")
+		t.eq(move(inCheck, "e1c1"), nil, "in check")
+		local bAttacked = Board.new("1r2k3/8/8/8/8/8/8/R3K2R w KQ - 0 1")
+		t.ok(move(bAttacked, "e1c1"), "b1 attacked does not stop O-O-O")
+		local blocked = Board.new("4k3/8/8/8/8/8/8/RN2K2R w KQ - 0 1")
+		t.eq(move(blocked, "e1c1"), nil, "b1 occupied")
+	end)
+
+	t.test("castling rights lost by king move and rook capture", function()
+		local pos = Board.new("r3k2r/8/8/8/8/8/1B6/R3K2R w KQkq - 0 1")
+		playUci(pos, { "b2h8" })
+		t.eq(pos:fen(), "r3k2B/8/8/8/8/8/8/R3K2R b KQq - 0 1")
+		local p2 = Board.new("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1")
+		playUci(p2, { "e1f1", "a8b8", "f1e1" })
+		t.eq(p2:fen(), "1r2k2r/8/8/8/8/8/8/R3K2R b k - 3 2")
+		t.eq(move(p2, "e8c8"), nil, "black queen side gone after rook moved")
+	end)
+
+	t.test("en passant", function()
+		local pos = Board.new("rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq f6 0 3")
+		local ep = move(pos, "e5f6")
+		t.ok(ep and ep.ep == true and ep.captured == "bP", "ep move")
+		t.eq(move(pos, "e5d6"), nil, "d-pawn did not just double-step")
+		t.eq(pos:san(ep), "exf6")
+		pos:play(ep)
+		t.eq(pos:at(Board.sq("f5")), nil, "captured pawn removed")
+		t.eq(pos:at(Board.sq("f6")), "wP")
+		pos:undo()
+		t.eq(pos:at(Board.sq("f5")), "bP", "undo puts it back")
+	end)
+
+	t.test("en passant that exposes the king is illegal", function()
+		local pos = Board.new("8/8/8/KPp4r/8/8/8/4k3 w - c6 0 1")
+		t.eq(move(pos, "b5c6"), nil)
+	end)
+
+	t.test("promotion", function()
+		local pos = Board.new("8/P7/8/8/8/8/8/k6K w - - 0 1")
+		local n = 0
+		for _, m in ipairs(pos:legalMoves()) do
+			if m.promo then
+				n = n + 1
+			end
+		end
+		t.eq(n, 4, "q r b n")
+		t.eq(move(pos, "a7a8"), nil, "promotion needs a piece")
+		local q = move(pos, "a7a8q")
+		t.eq(pos:san(q), "a8=Q+")
+		t.eq(pos:uci(q), "a7a8q")
+		t.eq(pos:san(move(pos, "a7a8n")), "a8=N")
+		pos:play(q)
+		t.eq(pos:at(Board.sq("a8")), "wQ")
+		pos:undo()
+		t.eq(pos:at(Board.sq("a7")), "wP")
+	end)
+
+	t.test("san basics and disambiguation", function()
+		local pos = Board.new()
+		t.eq(pos:san(move(pos, "g1f3")), "Nf3")
+		t.eq(pos:san(move(pos, "e2e4")), "e4")
+		local cap = Board.new("rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq d6 0 2")
+		t.eq(cap:san(move(cap, "e4d5")), "exd5")
+		local rooks = Board.new("7k/R7/8/8/8/8/8/R3K3 w - - 0 1")
+		t.eq(rooks:san(move(rooks, "a1a4")), "R1a4")
+		t.eq(rooks:san(move(rooks, "a7a4")), "R7a4")
+		local knights = Board.new("7k/8/8/8/8/8/8/1N1NK3 w - - 0 1")
+		t.eq(knights:san(move(knights, "b1c3")), "Nbc3")
+		t.eq(knights:san(move(knights, "d1c3")), "Ndc3")
+		local queens = Board.new("7k/8/8/8/Q1Q5/8/Q7/4K3 w - - 0 1")
+		t.eq(queens:san(move(queens, "a4b3")), "Qa4b3")
+		local mate = Board.new("rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq g3 0 2")
+		t.eq(mate:san(move(mate, "d8h4")), "Qh4#")
+		local check = Board.new("4k3/8/8/8/8/8/8/R3K3 w - - 0 1")
+		t.eq(check:san(move(check, "a1a8")), "Ra8+")
+	end)
+
+	t.test("find rejects illegal input", function()
+		local pos = Board.new()
+		t.eq(move(pos, "e2e5"), nil)
+		t.eq(move(pos, "e7e5"), nil, "not your piece")
+		t.eq(pos:find(-1, 99), nil)
+	end)
+
+	t.test("check and attacked", function()
+		local pos = Board.new("rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3")
+		t.ok(pos:inCheck(), "in check")
+		t.ok(pos:attacked(Board.sq("e1"), "b"))
+		t.ok(not pos:attacked(Board.sq("e1"), "w"))
+	end)
+
+	t.test("checkmate and stalemate", function()
+		t.eq(Board.new("rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3"):status(), "checkmate")
+		t.eq(Board.new("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1"):status(), "stalemate")
+		t.eq(Board.new():status(), "ongoing")
+	end)
+
+	t.test("fifty-move rule", function()
+		t.eq(Board.new("4k3/8/8/8/8/8/8/R3K3 w - - 100 80"):status(), "fifty")
+		local pos = Board.new("4k3/8/8/8/8/8/8/R3K3 w - - 99 80")
+		t.eq(pos:status(), "ongoing")
+		playUci(pos, { "a1a2" })
+		t.eq(pos:status(), "fifty")
+	end)
+
+	t.test("checkmate beats the fifty-move rule", function()
+		t.eq(Board.new("R6k/8/6K1/8/8/8/8/8 b - - 100 90"):status(), "checkmate")
+	end)
+
+	t.test("insufficient material", function()
+		t.eq(Board.new("4k3/8/8/8/8/8/8/4K3 w - - 0 1"):status(), "insufficient")
+		t.eq(Board.new("4k3/8/8/8/8/8/8/4KN2 w - - 0 1"):status(), "insufficient")
+		t.eq(Board.new("4k3/8/8/8/8/8/8/4KB2 w - - 0 1"):status(), "insufficient")
+		t.eq(Board.new("2b1k3/8/8/8/8/8/8/4KB2 w - - 0 1"):status(), "insufficient", "same-colour bishops")
+		t.eq(Board.new("3bk3/8/8/8/8/8/8/4KB2 w - - 0 1"):status(), "ongoing", "opposite bishops")
+		t.eq(Board.new("3nk3/8/8/8/8/8/8/4KN2 w - - 0 1"):status(), "ongoing", "N v N can mate")
+		t.eq(Board.new("4k3/8/8/8/8/8/8/4KNN1 w - - 0 1"):status(), "ongoing", "two knights")
+		t.eq(Board.new("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1"):status(), "ongoing")
+	end)
+
+	t.test("threefold repetition", function()
+		local pos = Board.new()
+		playUci(pos, { "g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1" })
+		t.eq(pos:status(), "ongoing")
+		playUci(pos, { "f6g8" })
+		t.eq(pos:status(), "repetition")
+	end)
+
+	t.test("repetition ignores an en passant square nobody can use", function()
+		local pos = Board.new()
+		playUci(pos, { "e2e4", "b8c6", "g1f3", "c6b8", "f3g1", "b8c6", "g1f3", "c6b8" })
+		t.eq(pos:status(), "ongoing")
+		playUci(pos, { "f3g1" })
+		t.eq(pos:status(), "repetition")
+	end)
+
+	t.test("lost castling rights make a different position", function()
+		local pos = Board.new("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1")
+		playUci(pos, { "e1f1", "e8f8", "f1e1", "f8e8", "e1f1", "e8f8", "f1e1", "f8e8" })
+		t.eq(pos:status(), "ongoing", "start had rights, the repeats do not")
+		playUci(pos, { "e1f1", "e8f8", "f1e1", "f8e8" })
+		t.eq(pos:status(), "repetition")
+	end)
+
+	-- Search
+	t.test("search finds mate in one", function()
+		local pos = Board.new("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1")
+		local m, score = Search.best(pos, { depth = 1 })
+		t.eq(pos:uci(m), "a1a8")
+		t.eq(score, Config.Engine.mateScore - 1)
+		t.eq(pos:fen(), "6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1", "search restores the position")
+	end)
+
+	t.test("search finds mate in two", function()
+		local pos = Board.new("2r3k1/5ppp/8/8/8/8/3Q1PPP/3R2K1 w - - 0 1")
+		local m, score = Search.best(pos, { depth = 3 })
+		t.eq(pos:uci(m), "d2d8")
+		t.eq(score, Config.Engine.mateScore - 3)
+	end)
+
+	t.test("search takes a free queen and avoids losing one", function()
+		local pos = Board.new("4k3/8/8/8/3q4/8/8/3RK3 w - - 0 1")
+		local m = Search.best(pos, { depth = 2 })
+		t.eq(pos:uci(m), "d1d4")
+		local p2 = Board.new("4k3/8/8/2p5/8/8/8/3QK3 w - - 0 1")
+		local m2 = Search.best(p2, { depth = 3 })
+		t.ok(p2:uci(m2) ~= "d1d4", "does not walk into the pawn")
+	end)
+
+	t.test("search with no legal moves", function()
+		local m, score = Search.best(Board.new("rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3"), { depth = 2 })
+		t.eq(m, nil)
+		t.eq(score, -Config.Engine.mateScore)
+		local m2, s2 = Search.best(Board.new("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1"), { depth = 2 })
+		t.eq(m2, nil)
+		t.eq(s2, 0)
+	end)
+
+	t.test("search respects the node cap and yields", function()
+		local yields = 0
+		local pos = Board.new(KIWIPETE)
+		local m, _, nodes = Search.best(pos, { depth = 8, maxNodes = 5000, yield = function()
+			yields = yields + 1
+		end })
+		t.ok(m ~= nil, "still returns a move")
+		t.ok(nodes <= 5000, "node cap")
+		t.eq(yields, math.floor(nodes / Config.Engine.yieldEveryNodes), "yield every N nodes")
+		t.eq(pos:fen(), KIWIPETE .. " 0 1", "aborted search restores the position")
+	end)
+
+	-- Analysis
+	t.test("review: best move is Best with zero loss", function()
+		local pos = Board.new()
+		local best = Search.best(pos, { depth = 2 })
+		local r = Analysis.review(pos, best, { depth = 2 })
+		t.eq(r.label, "Best")
+		t.eq(r.cpl, 0)
+		t.eq(r.bestUci, pos:uci(best))
+		t.eq(pos:fen(), START, "review does not change the position")
+	end)
+
+	t.test("review: checkmate", function()
+		local pos = Board.new("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1")
+		local r = Analysis.review(pos, move(pos, "a1a8"))
+		t.ok(has(r.events, "CHECKMATE"), "CHECKMATE")
+		t.ok(not has(r.events, "KING_ATTACK"), "mate is not also a plain check")
+		t.eq(r.threats[Board.sq("g8")], "dead")
+		t.eq(r.label, "Best")
+		t.eq(r.evalAfter, Config.Engine.mateScore - 1)
+	end)
+
+	t.test("review: missed mate in one is a blunder and one job", function()
+		local pos = Board.new("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1")
+		local r = Analysis.review(pos, move(pos, "g1f1"))
+		t.eq(r.label, "Blunder")
+		t.ok(has(r.events, "MISSED_MATE"), "MISSED_MATE")
+		t.ok(has(r.events, "ONE_JOB"), "ONE_JOB")
+		t.ok(has(r.events, "BLUNDER"), "BLUNDER")
+		t.ok(not has(r.events, "CHECKMATE"), "no mate")
+	end)
+
+	t.test("review: knight forks", function()
+		local pos = Board.new("r3k3/8/8/3N4/8/8/8/4K3 w - - 0 1")
+		local r = Analysis.review(pos, move(pos, "d5c7"))
+		t.ok(has(r.events, "DOUBLE_FORK"), "DOUBLE_FORK")
+		t.ok(has(r.events, "KING_ATTACK"), "check")
+		t.eq(r.threats[Board.sq("a8")], "sweat")
+		t.eq(r.threats[Board.sq("e8")], "sweat")
+		local p3 = Board.new("r3k3/8/8/1q1N4/8/8/8/4K3 w - - 0 1")
+		local r3 = Analysis.review(p3, move(p3, "d5c7"))
+		t.ok(has(r3.events, "TRIPLE_FORK"), "TRIPLE_FORK")
+		t.ok(not has(r3.events, "DOUBLE_FORK"), "only the bigger fork")
+	end)
+
+	t.test("review: no fork on defended cheaper pieces", function()
+		-- Queen on d5 hits two defended knights: worth less than her and defended.
+		local pos = Board.new("4k3/3p4/2n1n3/8/8/8/8/3QK3 w - - 0 1")
+		local r = Analysis.review(pos, move(pos, "d1d5"), { depth = 1 })
+		t.ok(not has(r.events, "DOUBLE_FORK"), "no fork")
+	end)
+
+	t.test("review: queen sacrifice into mate", function()
+		local pos = Board.new("2r3k1/5ppp/8/8/8/8/3Q1PPP/3R2K1 w - - 0 1")
+		local r = Analysis.review(pos, move(pos, "d2d8"))
+		t.eq(r.label, "Best")
+		t.ok(has(r.events, "QUEEN_SAC"), "QUEEN_SAC")
+		t.ok(has(r.events, "KING_ATTACK"), "check")
+	end)
+
+	t.test("review: hanging the queen", function()
+		local pos = Board.new("4k3/8/8/2p5/8/8/8/3QK3 w - - 0 1")
+		local r = Analysis.review(pos, move(pos, "d1d4"))
+		t.eq(r.label, "Blunder")
+		t.ok(has(r.events, "BLUNDER"), "BLUNDER")
+		t.ok(has(r.events, "COOKED"), "COOKED")
+		t.ok(not has(r.events, "QUEEN_SAC"), "a blunder is not a sacrifice")
+		t.eq(r.threats[Board.sq("d4")], "cry")
+	end)
+
+	t.test("review: ignoring a free queen", function()
+		local pos = Board.new("4k3/8/8/8/3q4/8/8/3RK3 w - - 0 1")
+		local r = Analysis.review(pos, move(pos, "e1f1"))
+		t.eq(r.label, "Blunder")
+		t.ok(has(r.events, "ONE_JOB"), "ONE_JOB")
+		t.ok(not has(r.events, "MISSED_MATE"), "no mate was there")
+	end)
+
+	t.test("review: scared queen", function()
+		local pos = Board.new("4k3/8/8/3q4/8/8/8/4KB2 w - - 0 1")
+		local r = Analysis.review(pos, move(pos, "f1c4"), { depth = 1 })
+		t.eq(r.threats[Board.sq("d5")], "scared")
+	end)
+
+	t.test("review: forced move", function()
+		local pos = Board.new("7k/8/8/8/8/8/6q1/7K w - - 0 1")
+		local r = Analysis.review(pos, move(pos, "h1g2"))
+		t.eq(r.label, "Forced")
+	end)
+
+	t.test("publicEvents only shows rule facts", function()
+		local pos = Board.new("r3k3/8/8/3N4/8/8/8/4K3 w - - 0 1")
+		local r = Analysis.publicEvents(pos, move(pos, "d5c7"))
+		t.ok(has(r.events, "KING_ATTACK"), "check is public")
+		t.ok(not has(r.events, "DOUBLE_FORK"), "forks stay hidden")
+		t.eq(r.label, nil)
+		local mate = Board.new("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1")
+		local rm = Analysis.publicEvents(mate, move(mate, "a1a8"))
+		t.ok(has(rm.events, "CHECKMATE"), "mate is public")
+		t.eq(rm.threats[Board.sq("g8")], "dead")
+		local cap = Board.new("7k/8/8/8/8/8/6q1/7K w - - 0 1")
+		t.eq(Analysis.publicEvents(cap, move(cap, "h1g2")).captured, "bQ")
+	end)
+end
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX0000000F"><Properties><string name="Name">Progression.spec</string><ProtectedString name="Source"><![CDATA[-- Progression: pure profile maths (XP, levels, streaks, titles, dailies, seasons, review stats).
+local Progression = require(script and game:GetService("ServerScriptService").Server.Progression or "Progression")
+local Config = require(script and game:GetService("ReplicatedStorage").Shared.Config or "Config")
+
+local P = Config.Progression
+local DAY = 86400
+local NOW = P.seasonEpoch + 10 * DAY
+
+return function(t)
+	t.test("new profile starts at the start rating and level 1", function()
+		local p = Progression.newProfile()
+		t.eq(p.rating, Config.Rating.start)
+		t.eq(p.level, 1)
+		t.eq(p.coins, 0)
+		t.eq(#p.history, 0)
+		t.eq(p.equipped.board, Config.DefaultEquip.board)
+		t.eq(p.settings.banners, true)
+	end)
+
+	t.test("levels every xpPerLevel", function()
+		t.eq(Progression.level(0), 1)
+		t.eq(Progression.level(P.xpPerLevel - 1), 1)
+		t.eq(Progression.level(P.xpPerLevel), 2)
+		t.eq(Progression.level(P.xpPerLevel * 5 + 3), 6)
+	end)
+
+	t.test("seasons start at 1 on the epoch", function()
+		t.eq(Progression.season(P.seasonEpoch), 1)
+		t.eq(Progression.season(P.seasonEpoch + P.seasonLengthDays * DAY - 1), 1)
+		t.eq(Progression.season(P.seasonEpoch + P.seasonLengthDays * DAY), 2)
+	end)
+
+	t.test("date key is the UTC date", function()
+		t.eq(Progression.dateKey(0), "1970-01-01")
+		t.eq(Progression.dateKey(P.seasonEpoch), "2025-12-08")
+	end)
+
+	t.test("a ranked win adds games, wins, streak, xp, coins and rating", function()
+		local p = Progression.newProfile()
+		local out = Progression.applyResult(p, { result = "win", ranked = true, ratingDelta = 20, opponent = "Bob", pgn = "1. e4 *" }, NOW)
+		t.eq(p.games, 1)
+		t.eq(p.wins, 1)
+		t.eq(p.streak, 1)
+		t.eq(p.bestStreak, 1)
+		t.eq(p.xp, P.xpWin)
+		t.eq(p.coins >= P.coinsWin, true)
+		t.eq(p.rating, Config.Rating.start + 20)
+		t.eq(p.history[1].opponent, "Bob")
+		t.eq(p.history[1].delta, 20)
+		t.ok(out.titles and out.challenges, "returns unlock lists")
+	end)
+
+	t.test("a loss resets the streak but keeps the best streak", function()
+		local p = Progression.newProfile()
+		Progression.applyResult(p, { result = "win" }, NOW)
+		Progression.applyResult(p, { result = "win" }, NOW)
+		Progression.applyResult(p, { result = "loss" }, NOW)
+		t.eq(p.streak, 0)
+		t.eq(p.bestStreak, 2)
+		t.eq(p.losses, 1)
+	end)
+
+	t.test("an unranked game ignores ratingDelta", function()
+		local p = Progression.newProfile()
+		Progression.applyResult(p, { result = "loss", ranked = false, ratingDelta = -30 }, NOW)
+		t.eq(p.rating, Config.Rating.start)
+	end)
+
+	t.test("rating never goes below the floor", function()
+		local p = Progression.newProfile()
+		p.rating = Config.Rating.floor + 5
+		Progression.applyResult(p, { result = "loss", ranked = true, ratingDelta = -40 }, NOW)
+		t.eq(p.rating, Config.Rating.floor)
+	end)
+
+	t.test("history keeps the newest 20 games", function()
+		local p = Progression.newProfile()
+		for i = 1, 25 do
+			Progression.applyResult(p, { result = "draw", opponent = "o" .. i }, NOW)
+		end
+		t.eq(#p.history, 20)
+		t.eq(p.history[1].opponent, "o25")
+		t.eq(p.history[20].opponent, "o6")
+	end)
+
+	t.test("daily challenges: 3 distinct, same for the same day", function()
+		local a = Progression.dailyChallenges(NOW)
+		local b = Progression.dailyChallenges(NOW + 3600)
+		t.eq(#a, 3)
+		t.ok(a[1].id ~= a[2].id and a[1].id ~= a[3].id and a[2].id ~= a[3].id, "distinct")
+		for i = 1, 3 do
+			t.eq(a[i].id, b[i].id)
+		end
+	end)
+
+	t.test("daily challenges differ across days", function()
+		local same = true
+		for d = 1, 7 do
+			local x, y = Progression.dailyChallenges(NOW), Progression.dailyChallenges(NOW + d * DAY)
+			for i = 1, 3 do
+				if x[i].id ~= y[i].id then
+					same = false
+				end
+			end
+		end
+		t.eq(same, false)
+	end)
+
+	t.test("rollover resets dailies on a new UTC day only", function()
+		local p = Progression.newProfile()
+		Progression.rollover(p, NOW)
+		p.daily.puzzleDone = true
+		Progression.rollover(p, NOW + 60)
+		t.eq(p.daily.puzzleDone, true)
+		Progression.rollover(p, NOW + DAY)
+		t.eq(p.daily.puzzleDone, false)
+		t.eq(p.daily.date, Progression.dateKey(NOW + DAY))
+		t.eq(#p.daily.challenges, 3)
+	end)
+
+	t.test("tracking completes a challenge once and pays its coins once", function()
+		local p = Progression.newProfile()
+		Progression.rollover(p, NOW)
+		local c = p.daily.challenges[1]
+		local def = Progression.challengeDef(c.id)
+		local done = Progression.track(p, def.stat, def.goal, NOW)
+		t.eq(#done, 1)
+		t.eq(p.coins, def.coins)
+		t.eq(#Progression.track(p, def.stat, def.goal, NOW), 0)
+		t.eq(p.coins, def.coins)
+	end)
+
+	t.test("titles unlock at their threshold, once", function()
+		local p = Progression.newProfile()
+		p.stats.blunders = 24
+		t.eq(#Progression.checkTitles(p), 0)
+		local out = Progression.applyStats(p, { blunders = 1 }, NOW)
+		t.eq(#out.titles, 1)
+		t.eq(out.titles[1].id, "blunderer")
+		t.eq(p.titles.blunderer, true)
+		t.eq(p.title, "blunderer")
+		t.eq(#Progression.checkTitles(p), 0)
+	end)
+
+	t.test("rating title reads the top-level rating", function()
+		local p = Progression.newProfile()
+		p.rating = 1600
+		local got = Progression.checkTitles(p)
+		t.eq(#got, 1)
+		t.eq(got[1].id, "ihatechess")
+	end)
+
+	t.test("brilliant moves give bonus xp", function()
+		local p = Progression.newProfile()
+		Progression.applyStats(p, { brilliants = 2 }, NOW)
+		t.eq(p.xp, 2 * P.xpBrilliant)
+	end)
+
+	t.test("game stats are counted for one colour from the review", function()
+		local review = {
+			{ color = "w", label = "Blunder", events = { "BLUNDER" }, evalAfter = 700 },
+			{ color = "b", label = "Blunder", events = { "BLUNDER" }, evalAfter = -50 },
+			{ color = "w", label = "Brilliant", events = { "BRILLIANT", "DOUBLE_FORK" }, evalAfter = 650 },
+			{ color = "w", label = "Best", events = { "TRIPLE_FORK", "QUEEN_SAC" }, evalAfter = 0, promo = "q" },
+			{ color = "w", label = "Best", events = { "CHECKMATE" }, evalAfter = 0 },
+		}
+		local s = Progression.gameStats(review, "w", "win")
+		t.eq(s.blunders, 1)
+		t.eq(s.brilliants, 1)
+		t.eq(s.forks, 2)
+		t.eq(s.queenSacs, 1)
+		t.eq(s.promotions, 1)
+		t.eq(s.checkmates, 1)
+		t.eq(s.lostWinning, 0)
+		t.eq(Progression.gameStats(review, "w", "loss").lostWinning, 1)
+		t.eq(Progression.gameStats(review, "b", "loss").lostWinning, 0)
+	end)
+end
+]]></ProtectedString></Properties></Item></Item></Item><Item class="StarterPlayer" referent="RBX0000001D"><Properties><string name="Name">StarterPlayer</string></Properties><Item class="StarterPlayerScripts" referent="RBX0000001C"><Properties><string name="Name">StarterPlayerScripts</string></Properties><Item class="Folder" referent="RBX0000001B"><Properties><string name="Name">Client</string></Properties><Item class="Folder" referent="RBX00000013"><Properties><string name="Name">Fx</string></Properties><Item class="ModuleScript" referent="RBX00000012"><Properties><string name="Name">Fx</string><ProtectedString name="Source"><![CDATA[-- Juice: banners, emoji, shake, glow, particles, zoom, checkmate celebration, sounds.
+-- Every effect checks the player's settings; competitive mode turns visuals off in ranked.
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local SoundService = game:GetService("SoundService")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
+local Assets = require(Shared:WaitForChild("Assets"))
+local Kit = require(script.Parent.Parent:WaitForChild("UI"):WaitForChild("Kit"))
+
+local Fx = {}
+Fx.__index = Fx
+
+local BIG = { BRILLIANT = true, QUEEN_SAC = true, CHECKMATE = true, TRIPLE_FORK = true, COOKED = true }
+local CONFETTI = { "#F3E3BF", "#A4161A", "#F7C631", "#1BA7A0", "#8A5A2B", "#81B64C" }
+local FIRE = { "#FF6A00", "#A4161A", "#F7C631", "#E58F2A" }
+
+-- app: { layer = full-screen Frame on top, stage = GuiObject to shake,
+--        settings = function() -> table, ranked = function() -> bool, equipped = function() -> table }
+function Fx.new(app)
+	return setmetatable({ app = app, sounds = {}, shaking = false }, Fx)
+end
+
+function Fx:on(key)
+	local s = self.app.settings()
+	if s[key] == false then
+		return false
+	end
+	if key ~= "sounds" and s.competitive and self.app.ranked() then
+		return false
+	end
+	return true
+end
+
+function Fx:sound(key)
+	if not self:on("sounds") then
+		return
+	end
+	local id = Assets.Sounds[key or ""]
+	if not id or id == "" then
+		return -- not uploaded yet
+	end
+	local s = self.sounds[key]
+	if not s then
+		s = Kit.new("Sound", { Name = "Fx_" .. key, SoundId = id, Volume = 0.6, Parent = SoundService })
+		self.sounds[key] = s
+	end
+	SoundService:PlayLocalSound(s)
+end
+
+function Fx:bannerText(text, color, slow)
+	if not self:on("banners") then
+		return
+	end
+	local old = self.app.layer:FindFirstChild("Banner")
+	if old then
+		old:Destroy()
+	end
+	local l = Kit.text(self.app.layer, text, {
+		Name = "Banner",
+		Size = UDim2.fromScale(0.92, 0.16),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.42),
+		Font = Kit.Display,
+		TextColor3 = color,
+		Rotation = -6,
+		ZIndex = 50,
+	}, 96)
+	Kit.new("UIStroke", { Color = Kit.C.inkDark, Thickness = 4, Parent = l })
+	local sc = Kit.new("UIScale", { Scale = 2.6, Parent = l })
+	Kit.tween(sc, 0.28, { Scale = 1 }, Enum.EasingStyle.Back)
+	Kit.tween(l, 0.28, { Rotation = -2 }, Enum.EasingStyle.Back)
+	local hold = slow and 1.8 or 1.0
+	task.delay(hold, function()
+		if l.Parent then
+			Kit.tween(sc, 0.25, { Scale = 1.25 })
+			Kit.tween(l, 0.25, { TextTransparency = 1 })
+			Kit.tween(l.UIStroke, 0.25, { Transparency = 1 })
+			task.delay(0.3, function()
+				l:Destroy()
+			end)
+		end
+	end)
+end
+
+function Fx:banner(eventId, slow)
+	local ev = Config.Events[eventId]
+	if not ev then
+		return
+	end
+	self:bannerText(ev.text, Kit.hex(ev.color), slow)
+	self:sound(ev.sound)
+	self:shake(ev.shake)
+end
+
+function Fx:shake(amount)
+	local target = self.stage or self.app.stage -- Replay points self.stage at its overlay
+	if not amount or amount <= 0 or self.shaking or not target or not self:on("shake") then
+		return
+	end
+	self.shaking = true
+	local home = target.Position
+	local px = amount * 22
+	task.spawn(function()
+		for i = 1, 10 do
+			local k = px * (1 - i / 11)
+			target.Position = home + UDim2.fromOffset(math.random(-100, 100) / 100 * k, math.random(-100, 100) / 100 * k)
+			task.wait(0.03)
+		end
+		target.Position = home
+		self.shaking = false
+	end)
+end
+
+function Fx:emoji(view, sq, key)
+	local e = Config.Emoji[key] or key
+	if not self:on("emoji") or not e then
+		return
+	end
+	local c = view:center(sq)
+	local l = Kit.text(view.overlay, e, {
+		Size = UDim2.fromScale(0.12, 0.12),
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = c - UDim2.fromScale(0, 0.03),
+		ZIndex = 6,
+	}, 80)
+	local sc = Kit.new("UIScale", { Scale = 0.2, Parent = l })
+	Kit.tween(sc, 0.25, { Scale = 1 }, Enum.EasingStyle.Back)
+	Kit.tween(l, 1.6, { Position = c - UDim2.fromScale(0, 0.1) }, Enum.EasingStyle.Sine)
+	task.delay(1.3, function()
+		Kit.tween(l, 0.4, { TextTransparency = 1 })
+		task.delay(0.45, function()
+			l:Destroy()
+		end)
+	end)
+end
+
+function Fx:glow(view, sq, color)
+	local tint = view.squares[sq] and view.squares[sq]:FindFirstChild("Tint")
+	if not tint then
+		return
+	end
+	local old = tint:FindFirstChild("Glow")
+	if old then
+		old:Destroy()
+	end
+	local s = Kit.new("UIStroke", { Name = "Glow", Color = color or Kit.C.gold, Thickness = 0, ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = tint })
+	task.spawn(function()
+		for _ = 1, 2 do
+			Kit.tween(s, 0.18, { Thickness = 5 }, Enum.EasingStyle.Sine)
+			task.wait(0.2)
+			Kit.tween(s, 0.22, { Thickness = 1.5 }, Enum.EasingStyle.Sine)
+			task.wait(0.24)
+		end
+		Kit.tween(s, 0.4, { Transparency = 1 })
+		task.wait(0.45)
+		s:Destroy()
+	end)
+end
+
+function Fx:burst(view, sq, colors, n)
+	if not self:on("banners") then -- particles ride with the banner toggle
+		return
+	end
+	local c = view:center(sq)
+	for _ = 1, n or 14 do
+		local p = Kit.frame(view.overlay, {
+			Size = UDim2.fromOffset(math.random(5, 10), math.random(5, 10)),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = c,
+			BackgroundColor3 = Kit.hex(colors[math.random(1, #colors)]),
+			Rotation = math.random(0, 90),
+			ZIndex = 7,
+		})
+		local a = math.random() * math.pi * 2
+		local r = 0.06 + math.random() * 0.12
+		Kit.tween(p, 0.55, { Position = c + UDim2.fromScale(math.cos(a) * r, math.sin(a) * r), BackgroundTransparency = 1, Rotation = p.Rotation + 180 })
+		task.delay(0.6, function()
+			p:Destroy()
+		end)
+	end
+end
+
+function Fx:zoom(view)
+	if not self:on("zoom") then
+		return
+	end
+	Kit.tween(view.scale, 0.12, { Scale = 1.06 })
+	task.delay(0.14, function()
+		Kit.tween(view.scale, 0.35, { Scale = 1 }, Enum.EasingStyle.Sine)
+	end)
+end
+
+-- Slow-mo mate: dim, king topples, confetti (or fire with the Burning Board cosmetic), then done().
+function Fx:mate(view, done)
+	local layer = self.app.layer
+	local dim = Kit.frame(layer, { Name = "MateDim", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 1, ZIndex = 40 })
+	self:sound("mate")
+	if self:on("banners") then
+		Kit.tween(dim, 0.6, { BackgroundTransparency = 0.55 })
+		local loser = view:turn()
+		local k = loser and view:kingSquare(loser)
+		local _, g = view:pieceAt(k or -1)
+		if g then
+			g.ZIndex = 5
+			Kit.tween(g, 1.2, { Rotation = loser == "w" and 90 or -90 }, Enum.EasingStyle.Bounce)
+		end
+		local fire = (self.app.equipped().mateFx or "") == "mate_fire"
+		local pal = fire and FIRE or CONFETTI
+		for _ = 1, 60 do
+			local x = math.random()
+			local p = Kit.frame(layer, {
+				Size = UDim2.fromOffset(math.random(6, 12), math.random(10, 18)),
+				Position = UDim2.fromScale(x, fire and 1.05 or -0.05),
+				BackgroundColor3 = Kit.hex(pal[math.random(1, #pal)]),
+				Rotation = math.random(0, 360),
+				ZIndex = 45,
+			})
+			local endY = fire and (0.2 + math.random() * 0.5) or 1.05
+			Kit.tween(p, 1.6 + math.random() * 1.2, { Position = UDim2.fromScale(x + (math.random() - 0.5) * 0.2, endY), Rotation = p.Rotation + 540, BackgroundTransparency = fire and 1 or 0 }, Enum.EasingStyle.Sine)
+			task.delay(3.2, function()
+				p:Destroy()
+			end)
+		end
+		self:bannerText(Config.Events.CHECKMATE.text, Kit.hex(Config.Events.CHECKMATE.color), true)
+		self:shake(Config.Events.CHECKMATE.shake)
+	end
+	task.delay(2.6, function()
+		dim:Destroy()
+		if done then
+			done()
+		end
+	end)
+end
+
+function Fx.squares(uci)
+	if type(uci) ~= "string" or #uci < 4 then
+		return nil
+	end
+	local function sq(s)
+		return (string.byte(s, 2) - 49) * 8 + (string.byte(s, 1) - 97)
+	end
+	return { from = sq(string.sub(uci, 1, 2)), to = sq(string.sub(uci, 3, 4)) }
+end
+
+-- One move's worth of effects (live match, spectating and highlights all use this).
+-- m: { uci, san, events, threats, label } ; slow = highlight replay pacing.
+function Fx:move(view, m, slow)
+	local sq = Fx.squares(m.uci)
+	local san = m.san or ""
+	local first = nil
+	for _, id in ipairs(m.events or {}) do
+		if Config.Events[id] and id ~= "CHECKMATE" then
+			first = first or id
+		end
+	end
+	if first then
+		self:banner(first, slow)
+		if BIG[first] then
+			self:zoom(view)
+		end
+	elseif string.find(san, "x", 1, true) then
+		self:sound("capture")
+	elseif string.find(san, "+", 1, true) then
+		self:sound("check")
+	elseif not string.find(san, "#", 1, true) then
+		self:sound("move")
+	end
+	if sq then
+		local g = Kit.Grades[m.label or ""]
+		self:glow(view, sq.to, g and g.color or nil)
+		if first and BIG[first] or m.label == "Brilliant" then
+			self:burst(view, sq.to, CONFETTI, 22)
+		elseif string.find(san, "x", 1, true) then
+			self:burst(view, sq.to, { "#F3E3BF", "#8A5A2B" }, 8)
+		end
+	end
+	for k, key in pairs(m.threats or {}) do
+		local n = tonumber(k) -- remote tables with sparse number keys arrive with string keys
+		if n then
+			self:emoji(view, n, key)
+		end
+	end
+end
+
+return Fx
+]]></ProtectedString></Properties></Item></Item><Item class="LocalScript" referent="RBX00000014"><Properties><string name="Name">Main</string><ProtectedString name="Source"><![CDATA[-- Client entry: builds the app shell, owns the `app` context and routes server State to screens.
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local GuiService = game:GetService("GuiService")
+
+local player = Players.LocalPlayer
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
+local UI = script.Parent:WaitForChild("UI")
+local Kit = require(UI:WaitForChild("Kit"))
+local Menu = require(UI:WaitForChild("Menu"))
+local Match = require(UI:WaitForChild("Match"))
+local Puzzle = require(UI:WaitForChild("Puzzle"))
+local Fx = require(script.Parent:WaitForChild("Fx"):WaitForChild("Fx"))
+
+local Remotes = ReplicatedStorage:WaitForChild("Remotes")
+local Action = Remotes:WaitForChild("Action")
+local State = Remotes:WaitForChild("State")
+local Query = Remotes:WaitForChild("Query")
+
+local TOP_H = 64
+
+local app = { player = player, rankedLive = false, uiScale = 1, current = "home" }
+
+function app.send(kind, payload)
+	Action:FireServer(kind, payload or {})
+end
+
+function app.query(kind, payload)
+	local ok, res = pcall(function()
+		return Query:InvokeServer(kind, payload or {})
+	end)
+	if ok then
+		return res
+	end
+	return nil
+end
+
+local function asSet(t)
+	local s = {}
+	for k, v in pairs(t or {}) do
+		if type(k) == "number" then
+			s[v] = true
+		elseif v then
+			s[k] = true
+		end
+	end
+	return s
+end
+
+local function merged(defaults, t)
+	local out = {}
+	for k, v in pairs(defaults) do
+		out[k] = v
+	end
+	for k, v in pairs(t or {}) do
+		out[k] = v
+	end
+	return out
+end
+
+local function normalize(p)
+	p = p or {}
+	p.name = p.name or player.DisplayName
+	p.rating = p.rating or Config.Rating.start
+	p.coins = p.coins or 0
+	p.equipped = merged(Config.DefaultEquip, p.equipped)
+	p.settings = merged(Config.DefaultSettings, p.settings)
+	p.owned = asSet(p.owned)
+	for _, c in ipairs(Config.Cosmetics) do
+		if c.price == 0 then
+			p.owned[c.id] = true
+		end
+	end
+	p.titles = asSet(p.titles)
+	p.stats = p.stats or {}
+	p.history = p.history or {}
+	return p
+end
+
+app.profile = normalize(nil)
+
+function app.settings()
+	return app.profile.settings
+end
+function app.equipped()
+	return app.profile.equipped
+end
+function app.ranked()
+	return app.rankedLive
+end
+function app.scale()
+	return app.uiScale
+end
+
+-- Shell -------------------------------------------------------------------------------------
+local gui = Kit.new("ScreenGui", {
+	Name = "iHateChess",
+	IgnoreGuiInset = true,
+	ResetOnSpawn = false,
+	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	Parent = player:WaitForChild("PlayerGui"),
+})
+app.gui = gui
+local root = Kit.frame(gui, { Name = "Root", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1) }) -- gradient below colours it
+app.root = root
+local uiScale = Kit.new("UIScale", { Parent = root })
+Kit.new("UIGradient", {
+	Rotation = 90,
+	Color = ColorSequence.new(Kit.C.panel, Kit.C.bg),
+	Parent = root,
+})
+
+local top = Kit.frame(root, { Name = "TopBar", Size = UDim2.new(1, 0, 0, TOP_H), BackgroundColor3 = Kit.C.panel, ZIndex = 5 })
+Kit.new("UIStroke", { Color = Kit.C.accent, Transparency = 0.6, Parent = top })
+Kit.new("UIPadding", { PaddingLeft = UDim.new(0, 16), PaddingRight = UDim.new(0, 16), Parent = top })
+local topList = Kit.list(top, true, 10)
+app.top = top
+
+local logo = Kit.text(top, '<font color="#F3E3BF">i</font><font color="#A4161A">HATE</font><font color="#F3E3BF">CHESS</font>', {
+	Size = UDim2.new(0, 230, 0, 46),
+	Font = Kit.Display,
+	RichText = true,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	LayoutOrder = 1,
+}, 44)
+local spacer = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(0, 0, 1, 0), LayoutOrder = 2, Parent = top })
+
+local coins = Kit.frame(top, { Size = UDim2.new(0, 116, 0, 44), BackgroundColor3 = Kit.C.panel2, LayoutOrder = 3 })
+Kit.corner(coins, 22)
+local coinsText = Kit.text(coins, "🪙 0", { Size = UDim2.fromScale(1, 1), Font = Kit.Bold, TextColor3 = Kit.C.gold }, 20)
+Kit.pad(coins, 8)
+
+local chip = Kit.new("TextButton", { Text = "", AutoButtonColor = false, Size = UDim2.new(0, 250, 0, 52), BackgroundColor3 = Kit.C.panel2, LayoutOrder = 4, Parent = top })
+Kit.corner(chip, 26)
+local chipStroke = Kit.stroke(chip, Kit.C.accent, 2)
+local avatar = Kit.new("ImageLabel", { Size = UDim2.fromOffset(44, 44), Position = UDim2.fromOffset(4, 4), BackgroundColor3 = Kit.C.panel, Parent = chip })
+Kit.corner(avatar, 22)
+local avatarStroke = Kit.stroke(avatar, Kit.C.accent, 2)
+local chipName = Kit.text(chip, player.DisplayName, { Size = UDim2.new(1, -60, 0, 20), Position = UDim2.fromOffset(54, 4), Font = Kit.Bold, TextXAlignment = Enum.TextXAlignment.Left }, 18)
+local chipRank = Kit.text(chip, "", { Size = UDim2.new(1, -60, 0, 14), Position = UDim2.fromOffset(54, 23), Font = Kit.Bold, TextXAlignment = Enum.TextXAlignment.Left, RichText = true }, 14)
+local chipTitle = Kit.text(chip, "", { Size = UDim2.new(1, -60, 0, 12), Position = UDim2.fromOffset(54, 37), TextColor3 = Kit.C.muted, TextXAlignment = Enum.TextXAlignment.Left }, 12)
+
+local menuToggle = Kit.button(top, "✕", "ghost", nil, { Size = UDim2.fromOffset(52, 52), LayoutOrder = 5 })
+
+task.spawn(function()
+	local ok, img = pcall(function()
+		return Players:GetUserThumbnailAsync(player.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+	end)
+	if ok then
+		avatar.Image = img
+	end
+end)
+
+local stage = Kit.new("Frame", { Name = "Stage", BackgroundTransparency = 1, ClipsDescendants = true, Parent = root })
+app.stage = stage
+local modals = Kit.new("Frame", { Name = "Modals", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 20, Parent = root })
+app.layer = Kit.new("Frame", { Name = "Fx", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 30, Parent = root })
+app.modals = modals
+
+local function inset()
+	local ok, v = pcall(function()
+		return GuiService:GetGuiInset()
+	end)
+	return ok and v.Y or 36
+end
+
+local function layout()
+	local vp = gui.AbsoluteSize
+	if vp.X <= 0 then
+		vp = Vector2.new(1280, 720)
+	end
+	local s = math.clamp(math.min(vp.X, vp.Y) / 700, 0.85, 1.2)
+	app.uiScale = s
+	uiScale.Scale = s
+	root.Size = UDim2.fromScale(1 / s, 1 / s)
+	local w = vp.X / s
+	local y0 = inset() / s
+	top.Position = UDim2.fromOffset(0, y0)
+	logo.Visible = w > 700
+	chip.Size = UDim2.new(0, w > 520 and 250 or 190, 0, 52)
+	spacer.Size = UDim2.new(0, math.max(0, w - 32 - (logo.Visible and 240 or 0) - 126 - chip.Size.X.Offset - 10 - 62), 1, 0)
+	local y1 = y0 + (top.Visible and TOP_H or 0)
+	stage.Position = UDim2.fromOffset(0, y1)
+	stage.Size = UDim2.new(1, 0, 1, -y1)
+end
+gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout)
+
+local function refreshTop()
+	local p = app.profile
+	local rank = Kit.rank(p.rating)
+	coinsText.Text = "🪙 " .. tostring(p.coins)
+	chipName.Text = p.name
+	chipRank.Text = '<font color="' .. rank.color .. '">' .. rank.name .. "</font>  " .. tostring(p.rating)
+	chipTitle.Text = Kit.titleName(p.title)
+	chipStroke.Color = Kit.hex(rank.color)
+	avatarStroke.Color = (p.equipped.frame == "frame_gold") and Kit.C.gold or Kit.hex(rank.color)
+end
+
+-- Shared overlays -------------------------------------------------------------------------
+function app.toast(text)
+	local old = app.layer:FindFirstChild("Toast")
+	if old then
+		old:Destroy()
+	end
+	local t = Kit.frame(app.layer, { Name = "Toast", Size = UDim2.new(0.9, 0, 0, 48), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, -60), BackgroundColor3 = Kit.C.panel2, ZIndex = 60 })
+	Kit.new("UISizeConstraint", { MaxSize = Vector2.new(520, 48), Parent = t })
+	Kit.corner(t, 24)
+	Kit.stroke(t, Kit.C.accent, 1.5)
+	Kit.text(t, tostring(text or ""), { Size = UDim2.new(1, -24, 1, -12), Position = UDim2.fromOffset(12, 6), Font = Kit.Bold, ZIndex = 61 }, 18)
+	Kit.tween(t, 0.25, { Position = UDim2.new(0.5, 0, 0, inset() / app.uiScale + 8) }, Enum.EasingStyle.Back)
+	task.delay(2.6, function()
+		if t.Parent then
+			Kit.tween(t, 0.2, { Position = UDim2.new(0.5, 0, 0, -60) })
+			task.delay(0.25, function()
+				t:Destroy()
+			end)
+		end
+	end)
+end
+
+-- buttons = { {label, style, fn} } ; fn returning true keeps the modal open. Returns modal, card, close.
+function app.modal(title, body, buttons)
+	local dim = Kit.frame(modals, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.45, Active = true })
+	local card = Kit.frame(dim, { Size = UDim2.new(0.92, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5) })
+	Kit.new("UISizeConstraint", { MaxSize = Vector2.new(520, 2000), Parent = card })
+	Kit.corner(card, 16)
+	Kit.stroke(card, Kit.C.accent, 2)
+	Kit.pad(card, 18)
+	Kit.list(card, false, 12, Enum.HorizontalAlignment.Center)
+	Kit.text(card, title, { Size = UDim2.new(1, 0, 0, 46), Font = Kit.Display, LayoutOrder = 1 }, 44)
+	if body and body ~= "" then
+		Kit.text(card, body, { Size = UDim2.new(1, 0, 0, 44), TextColor3 = Kit.C.muted, LayoutOrder = 2 }, 20)
+	end
+	local function close()
+		dim:Destroy()
+	end
+	local row = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 52), LayoutOrder = 100, Parent = card })
+	Kit.list(row, true, 10, Enum.HorizontalAlignment.Center)
+	local n = math.max(1, #(buttons or {}))
+	for i, b in ipairs(buttons or {}) do
+		Kit.button(row, b[1], b[2], function()
+			if not (b[3] and b[3]()) then
+				close()
+			end
+		end, { Size = UDim2.new(1 / n, -10, 1, 0), LayoutOrder = i })
+	end
+	local sc = Kit.new("UIScale", { Scale = 0.85, Parent = card })
+	Kit.tween(sc, 0.2, { Scale = 1 }, Enum.EasingStyle.Back)
+	return dim, card, close
+end
+
+-- Screens ----------------------------------------------------------------------------------
+app.fx = Fx.new(app)
+app.menu = Menu.new(app)
+app.match = Match.new(app)
+app.puzzle = Puzzle.new(app)
+
+-- name: "home" | "match" | "puzzle" | "lobby" (menu closed, walk around the 3D lobby)
+function app.show(name)
+	app.current = name
+	app.menu.frame.Visible = name == "home"
+	app.match.frame.Visible = name == "match"
+	app.puzzle.frame.Visible = name == "puzzle"
+	top.Visible = name == "home" or name == "lobby"
+	root.BackgroundTransparency = (name == "lobby") and 1 or 0
+	menuToggle.Text = (name == "lobby") and "☰" or "✕"
+	menuToggle.Visible = name == "home" or name == "lobby"
+	layout()
+end
+
+menuToggle.Activated:Connect(function()
+	app.show(app.current == "lobby" and "home" or "lobby")
+end)
+chip.Activated:Connect(function()
+	app.show("home")
+	app.menu:open("profile")
+end)
+
+local function setProfile(p)
+	app.profile = normalize(p)
+	refreshTop()
+	app.menu:refresh()
+	app.match:refreshCosmetics()
+	app.puzzle:refreshCosmetics()
+end
+
+local handlers = {
+	profile = setProfile,
+	queue = function(p)
+		app.menu:queue(p)
+	end,
+	matchStart = function(p)
+		app.menu:queue({ searching = false })
+		app.match:start(p)
+		app.show("match")
+	end,
+	move = function(p)
+		app.match:onMove(p)
+	end,
+	drawOffer = function(p)
+		app.match:onDrawOffer(p)
+	end,
+	matchEnd = function(p)
+		app.match:onEnd(p)
+	end,
+	challenge = function(p)
+		app.menu:challenge(p)
+	end,
+	puzzle = function(p)
+		app.puzzle:show(p)
+		app.show("puzzle")
+	end,
+	puzzleResult = function(p)
+		app.puzzle:result(p)
+	end,
+	toast = function(p)
+		app.toast(p.text)
+	end,
+	reaction = function(p)
+		app.match:onReaction(p)
+	end,
+	openMenu = function(p)
+		if app.current == "match" or app.current == "puzzle" then
+			return
+		end
+		app.show("home")
+		app.menu:open(p.menu)
+	end,
+}
+
+State.OnClientEvent:Connect(function(kind, payload)
+	local h = handlers[kind]
+	if h then
+		local ok, err = pcall(h, payload or {})
+		if not ok then
+			warn("[iHateChess] State " .. tostring(kind) .. ": " .. tostring(err))
+		end
+	end
+end)
+
+layout()
+refreshTop()
+app.show("home")
+task.spawn(function()
+	local p = app.query("profile")
+	if type(p) == "table" then
+		setProfile(p)
+	end
+end)
+]]></ProtectedString></Properties></Item><Item class="Folder" referent="RBX0000001A"><Properties><string name="Name">UI</string></Properties><Item class="ModuleScript" referent="RBX00000015"><Properties><string name="Name">BoardView</string><ProtectedString name="Source"><![CDATA[-- Interactive 2D board. Renders a FEN, animates the diff, offers tap-to-move and drag-to-move.
+-- Legality hints come from Shared.Chess.Board; the server still decides every move.
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Assets = require(Shared:WaitForChild("Assets"))
+local Kit = require(script.Parent.Kit)
+
+local okBoard, Board = pcall(function()
+	return require(Shared:WaitForChild("Chess"):WaitForChild("Board", 10))
+end)
+if not okBoard then
+	Board = nil -- ponytail: no hints without the engine module; the server still validates moves
+end
+
+-- Filled glyphs for both colours; white ones get a cream fill + ink stroke. U+FE0E keeps the
+-- pawn from turning into an emoji on some platforms.
+local GLYPH = { K = "♚", Q = "♛", R = "♜", B = "♝", N = "♞", P = "♟\239\184\142" }
+local GLIDE = 0.12
+local DRAG_PX = 6
+
+local BoardView = {}
+BoardView.__index = BoardView
+
+local function placement(fen)
+	local map = {}
+	local rank, file = 7, 0
+	for ch in string.gmatch(string.match(fen or "", "^(%S+)") or "", ".") do
+		if ch == "/" then
+			rank = rank - 1
+			file = 0
+		elseif tonumber(ch) then
+			file = file + tonumber(ch)
+		else
+			local color = "b"
+			if ch == string.upper(ch) then
+				color = "w"
+			end
+			map[rank * 8 + file] = color .. string.upper(ch)
+			file = file + 1
+		end
+	end
+	return map
+end
+BoardView.placement = placement
+
+-- opts: { onMove = function(from, to, promo) end, light = Color3, dark = Color3, pieceSet = "papercut"|nil }
+function BoardView.new(parent, opts)
+	local self = setmetatable({}, BoardView)
+	opts = opts or {}
+	self.onMove = opts.onMove
+	self.flipped = false
+	self.myColor = nil
+	self.pieceSet = opts.pieceSet
+	self.light = opts.light or Kit.hex("#EEEED2")
+	self.dark = opts.dark or Kit.hex("#769656")
+	self.labels = {} -- sq -> { code=, gui= }
+	self.squares = {}
+	self.last = nil
+	self.selected = nil
+
+	self.frame = Kit.frame(parent, { Name = "Board", Size = UDim2.fromScale(1, 1), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), BackgroundColor3 = Kit.C.panel2 })
+	Kit.new("UIAspectRatioConstraint", { AspectRatio = 1, Parent = self.frame })
+	Kit.corner(self.frame, 6)
+	self.scale = Kit.new("UIScale", { Parent = self.frame })
+	local function layer(name, z)
+		return Kit.new("Frame", { Name = name, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = z, Parent = self.frame })
+	end
+	self.sqLayer = layer("Squares", 1)
+	self.pieceLayer = layer("Pieces", 2)
+	self.hit = Kit.new("TextButton", { Name = "Hit", Text = "", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 3, Parent = self.frame })
+	self.overlay = layer("Overlay", 4) -- Fx draws here (emoji, particles); promotion picker too
+
+	for sq = 0, 63 do
+		local s = Kit.frame(self.sqLayer, { Size = UDim2.fromScale(0.125, 0.125) })
+		Kit.frame(s, { Name = "Tint", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 })
+		local dot = Kit.frame(s, { Name = "Dot", Size = UDim2.fromScale(0.3, 0.3), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), BackgroundColor3 = Kit.C.inkDark, BackgroundTransparency = 0.6, Visible = false })
+		Kit.corner(dot, 99)
+		local ring = Kit.frame(s, { Name = "Ring", Size = UDim2.fromScale(0.92, 0.92), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), BackgroundTransparency = 1, Visible = false })
+		Kit.corner(ring, 99)
+		Kit.stroke(ring, Kit.C.inkDark, 4, 0.5)
+		Kit.text(s, "", { Name = "File", Size = UDim2.fromScale(0.3, 0.3), Position = UDim2.fromScale(0.68, 0.68), Font = Kit.Bold, TextXAlignment = Enum.TextXAlignment.Right }, 16)
+		Kit.text(s, "", { Name = "Rank", Size = UDim2.fromScale(0.3, 0.3), Position = UDim2.fromScale(0.04, 0.02), Font = Kit.Bold, TextXAlignment = Enum.TextXAlignment.Left }, 16)
+		self.squares[sq] = s
+	end
+	self:layout()
+	self:bindInput()
+	return self
+end
+
+function BoardView:xy(sq)
+	local f, r = sq % 8, math.floor(sq / 8)
+	if self.flipped then
+		return 7 - f, r
+	end
+	return f, 7 - r
+end
+
+function BoardView:pos(sq)
+	local x, y = self:xy(sq)
+	return UDim2.fromScale(x / 8, y / 8)
+end
+
+-- Centre of a square in board scale (for Fx placed in self.overlay).
+function BoardView:center(sq)
+	local x, y = self:xy(sq)
+	return UDim2.fromScale((x + 0.5) / 8, (y + 0.5) / 8)
+end
+
+function BoardView:sqAt(p)
+	local a, s = self.frame.AbsolutePosition, self.frame.AbsoluteSize
+	if s.X <= 0 then
+		return nil
+	end
+	local x = math.floor((p.X - a.X) / s.X * 8)
+	local y = math.floor((p.Y - a.Y) / s.Y * 8)
+	if x < 0 or x > 7 or y < 0 or y > 7 then
+		return nil
+	end
+	if self.flipped then
+		return y * 8 + (7 - x)
+	end
+	return (7 - y) * 8 + x
+end
+
+function BoardView:layout()
+	for sq = 0, 63 do
+		local s = self.squares[sq]
+		local f, r = sq % 8, math.floor(sq / 8)
+		local x, y = self:xy(sq)
+		local isLight = (f + r) % 2 == 1
+		s.Position = self:pos(sq)
+		s.BackgroundColor3 = isLight and self.light or self.dark
+		local other = isLight and self.dark or self.light
+		s.File.TextColor3 = other
+		s.Rank.TextColor3 = other
+		s.File.Text = (y == 7) and string.sub("abcdefgh", f + 1, f + 1) or ""
+		s.Rank.Text = (x == 0) and tostring(r + 1) or ""
+	end
+	for sq, l in pairs(self.labels) do
+		l.gui.Position = self:pos(sq)
+	end
+end
+
+function BoardView:setColors(light, dark)
+	self.light, self.dark = light, dark
+	self:layout()
+end
+
+function BoardView:setFlipped(flipped)
+	self.flipped = flipped and true or false
+	self:layout()
+end
+
+function BoardView:setPieceSet(set)
+	if set == self.pieceSet then
+		return
+	end
+	self.pieceSet = set
+	for _, l in pairs(self.labels) do
+		l.gui:Destroy()
+	end
+	self.labels = {}
+	if self.fen then
+		self:setPosition(self.fen, self.last, false)
+	end
+end
+
+function BoardView:makePiece(code)
+	local set = self.pieceSet and Assets.Pieces[self.pieceSet]
+	local id = set and set[code] or ""
+	local g
+	if id ~= "" then
+		g = Kit.new("ImageLabel", { Image = id, BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Fit })
+	else
+		local white = string.sub(code, 1, 1) == "w"
+		g = Kit.new("TextLabel", {
+			Text = GLYPH[string.sub(code, 2, 2)],
+			BackgroundTransparency = 1,
+			TextScaled = true,
+			Font = Enum.Font.SourceSans,
+			TextColor3 = white and Kit.C.white or Kit.C.inkDark,
+		})
+		Kit.new("UIStroke", { Color = white and Kit.C.inkDark or Kit.C.white, Thickness = white and 1.6 or 0.8, Transparency = white and 0 or 0.55, Parent = g })
+		Kit.new("UIPadding", { PaddingTop = UDim.new(0.04, 0), PaddingBottom = UDim.new(0.02, 0), Parent = g })
+	end
+	g.Name = code
+	g.Size = UDim2.fromScale(0.125, 0.125)
+	g.Parent = self.pieceLayer
+	return g
+end
+
+local function fadeOut(g, pop)
+	local props = { Size = UDim2.fromScale(pop and 0.16 or 0.1, pop and 0.16 or 0.1) }
+	if g:IsA("TextLabel") then
+		props.TextTransparency = 1
+		local s = g:FindFirstChildOfClass("UIStroke")
+		if s then
+			Kit.tween(s, 0.18, { Transparency = 1 })
+		end
+	else
+		props.ImageTransparency = 1
+	end
+	Kit.tween(g, 0.18, props)
+	task.delay(0.2, function()
+		g:Destroy()
+	end)
+end
+
+-- Show fen. last = {from=, to=} for the highlight; animate (true or glide seconds) glides moved
+-- pieces and fades captures.
+function BoardView:setPosition(fen, last, animate)
+	local glide = type(animate) == "number" and animate or GLIDE
+	self.fen = fen
+	self.last = last
+	self.selected = nil
+	self.posObj = nil
+	if Board then
+		local ok, p = pcall(Board.new, fen)
+		if ok then
+			self.posObj = p
+		end
+	end
+	local want = placement(fen)
+	local keep, strays, missing = {}, {}, {}
+	for sq, l in pairs(self.labels) do
+		if want[sq] == l.code then
+			keep[sq] = l
+			if not animate then
+				l.gui.Rotation = 0 -- undo a checkmate topple
+			end
+		else
+			table.insert(strays, { sq = sq, l = l })
+		end
+	end
+	for sq, code in pairs(want) do
+		if not keep[sq] then
+			table.insert(missing, sq)
+		end
+	end
+	-- Destination of the real move first, so the piece that moved is the one that glides.
+	if last and last.to then
+		table.sort(missing, function(a, b)
+			return a == last.to and b ~= last.to
+		end)
+	end
+	for _, sq in ipairs(missing) do
+		local code = want[sq]
+		local best, bestD = nil, 99
+		for i, s in ipairs(strays) do
+			if s.l.code == code then
+				local d = math.abs(s.sq % 8 - sq % 8) + math.abs(math.floor(s.sq / 8) - math.floor(sq / 8))
+				if last and s.sq == last.from and sq == last.to then
+					d = -1
+				end
+				if d < bestD then
+					best, bestD = i, d
+				end
+			end
+		end
+		local l
+		if best then
+			l = table.remove(strays, best).l
+			l.gui.ZIndex = 2
+			if animate then
+				Kit.tween(l.gui, glide, { Position = self:pos(sq) })
+			else
+				l.gui.Position = self:pos(sq)
+			end
+		else
+			l = { code = code, gui = self:makePiece(code) }
+			l.gui.Position = self:pos(sq)
+			if animate then -- promotion or new piece: pop in
+				l.gui.Size = UDim2.fromScale(0.04, 0.04)
+				Kit.tween(l.gui, 0.18, { Size = UDim2.fromScale(0.125, 0.125) }, Enum.EasingStyle.Back)
+			end
+		end
+		keep[sq] = l
+	end
+	for _, s in ipairs(strays) do
+		if animate then
+			fadeOut(s.l.gui, true)
+		else
+			s.l.gui:Destroy()
+		end
+	end
+	self.labels = keep
+	self:marks()
+end
+
+function BoardView:pieceAt(sq)
+	local l = self.labels[sq]
+	return l and l.code, l and l.gui
+end
+
+function BoardView:kingSquare(color)
+	for sq, l in pairs(self.labels) do
+		if l.code == color .. "K" then
+			return sq
+		end
+	end
+	return nil
+end
+
+function BoardView:turn()
+	if self.posObj then
+		return self.posObj.turn
+	end
+	return string.match(self.fen or "", "^%S+%s+(%a)")
+end
+
+function BoardView:targets(from)
+	local list = {}
+	if self.posObj then
+		for _, m in ipairs(self.posObj:legalMoves()) do
+			if m.from == from then
+				list[m.to] = list[m.to] or {}
+				table.insert(list[m.to], m)
+			end
+		end
+	end
+	return list
+end
+
+function BoardView:marks()
+	local check = nil
+	if self.posObj and self.posObj:inCheck() then
+		check = self:kingSquare(self.posObj.turn)
+	end
+	local targets = self.selected and self:targets(self.selected) or {}
+	for sq = 0, 63 do
+		local s = self.squares[sq]
+		local tint, alpha = nil, 1
+		if self.last and (sq == self.last.from or sq == self.last.to) then
+			tint, alpha = Kit.C.lastMove, 0.55
+		end
+		if sq == self.selected then
+			tint, alpha = Kit.C.lastMove, 0.35
+		end
+		if sq == check then
+			tint, alpha = Kit.C.red, 0.2
+		end
+		if tint then
+			s.Tint.BackgroundColor3 = tint
+		end
+		s.Tint.BackgroundTransparency = alpha
+		local t = targets[sq] ~= nil
+		s.Dot.Visible = t and self.labels[sq] == nil
+		s.Ring.Visible = t and self.labels[sq] ~= nil
+	end
+end
+
+function BoardView:setInteractive(color)
+	self.myColor = color
+	self.selected = nil
+	self:marks()
+end
+
+function BoardView:canPick(sq)
+	local code = self:pieceAt(sq)
+	if not code or not self.myColor or string.sub(code, 1, 1) ~= self.myColor then
+		return false
+	end
+	return self:turn() == self.myColor
+end
+
+function BoardView:promoPicker(from, to)
+	local o = self.overlay
+	local box = Kit.frame(o, { Name = "Promo", Size = UDim2.fromScale(0.8, 0.24), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), BackgroundColor3 = Kit.C.panel, ZIndex = 10 })
+	Kit.corner(box, 12)
+	Kit.stroke(box, Kit.C.accent, 2)
+	Kit.pad(box, 8)
+	Kit.list(box, true, 8, Enum.HorizontalAlignment.Center)
+	for _, p in ipairs({ "q", "r", "b", "n" }) do
+		local b = Kit.button(box, GLYPH[string.upper(p)], "ghost", function()
+			box:Destroy()
+			self:send(from, to, p)
+		end, { Size = UDim2.new(0.22, 0, 1, 0), Font = Enum.Font.SourceSans, ZIndex = 11 })
+		b.TextColor3 = self.myColor == "w" and Kit.C.white or Kit.C.ink
+	end
+end
+
+function BoardView:send(from, to, promo)
+	self.selected = nil
+	self:marks()
+	local l = self.labels[from]
+	if l then -- keep the piece where it was dropped; snap back if the server never confirms
+		l.gui.ZIndex = 3
+		Kit.tween(l.gui, GLIDE, { Position = self:pos(to) })
+		local fenAtSend = self.fen
+		task.delay(1.5, function()
+			if self.fen == fenAtSend and self.labels[from] == l then
+				l.gui.Position = self:pos(from)
+			end
+		end)
+	end
+	if self.onMove then
+		self.onMove(from, to, promo)
+	end
+end
+
+function BoardView:tryMove(from, to)
+	local moves = self:targets(from)[to]
+	if self.posObj and not moves then
+		return false
+	end
+	local code = self:pieceAt(from)
+	local promoRank = math.floor(to / 8) == 7 or math.floor(to / 8) == 0
+	if (moves and #moves > 1) or (not moves and code and string.sub(code, 2, 2) == "P" and promoRank) then
+		self:promoPicker(from, to)
+	else
+		self:send(from, to, nil)
+	end
+	return true
+end
+
+function BoardView:bindInput()
+	local drag = nil
+	self.conns = {}
+	local function isPress(input)
+		return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
+	end
+	self.hit.InputBegan:Connect(function(input)
+		if not isPress(input) or self.overlay:FindFirstChild("Promo") then
+			return
+		end
+		local sq = self:sqAt(input.Position)
+		if sq == nil then
+			return
+		end
+		if self.selected and sq ~= self.selected and not self:canPick(sq) then
+			if not self:tryMove(self.selected, sq) then
+				self.selected = nil
+				self:marks()
+			end
+			return
+		end
+		if self:canPick(sq) then
+			self.selected = sq
+			self:marks()
+			local _, g = self:pieceAt(sq)
+			drag = { sq = sq, gui = g, start = input.Position, moving = false }
+		else
+			self.selected = nil
+			self:marks()
+		end
+	end)
+	self.conns[1] = UserInputService.InputChanged:Connect(function(input)
+		if not drag then
+			return
+		end
+		local t = input.UserInputType
+		if t ~= Enum.UserInputType.MouseMovement and t ~= Enum.UserInputType.Touch then
+			return
+		end
+		local p = input.Position
+		if not drag.moving and (Vector2.new(p.X, p.Y) - Vector2.new(drag.start.X, drag.start.Y)).Magnitude < DRAG_PX then
+			return
+		end
+		drag.moving = true
+		local a, s = self.frame.AbsolutePosition, self.frame.AbsoluteSize
+		drag.gui.ZIndex = 5
+		drag.gui.Position = UDim2.fromScale((p.X - a.X) / s.X - 0.0625, (p.Y - a.Y) / s.Y - 0.0625)
+	end)
+	self.conns[2] = UserInputService.InputEnded:Connect(function(input)
+		if not drag or not isPress(input) then
+			return
+		end
+		local d = drag
+		drag = nil
+		if not d.moving then
+			return -- a tap: the selection stays for tap-to-move
+		end
+		d.gui.ZIndex = 2
+		local to = self:sqAt(input.Position)
+		if to and to ~= d.sq and self:tryMove(d.sq, to) then
+			return
+		end
+		Kit.tween(d.gui, GLIDE, { Position = self:pos(d.sq) })
+	end)
+end
+
+function BoardView:destroy()
+	for _, c in ipairs(self.conns) do
+		c:Disconnect()
+	end
+	self.frame:Destroy()
+end
+
+return BoardView
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000016"><Properties><string name="Name">Kit</string><ProtectedString name="Source"><![CDATA[-- Small instance/style helpers shared by every screen. No state: everything here is pure.
+local TweenService = game:GetService("TweenService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
+
+local Kit = {}
+
+function Kit.hex(s)
+	return Color3.fromHex(s)
+end
+
+local function font(name, fallback)
+	local ok, f = pcall(function()
+		return Enum.Font[name]
+	end)
+	if ok and f then
+		return f
+	end
+	return fallback
+end
+
+Kit.Display = font(Config.UI.fontDisplay, Enum.Font.LuckiestGuy)
+Kit.Body = font(Config.UI.fontBody, Enum.Font.Gotham)
+Kit.Bold = Enum.Font.GothamBold
+
+Kit.C = {}
+for k, v in pairs(Config.UI.colors) do
+	Kit.C[k] = Kit.hex(v)
+end
+Kit.C.white = Color3.fromRGB(255, 248, 236)
+Kit.C.inkDark = Kit.hex("#23110D")
+Kit.C.gold = Kit.hex("#F7C631")
+Kit.C.lastMove = Kit.hex("#F6F669")
+
+-- Move-grade colours and glyphs, matching the web app (site/play/index.html).
+Kit.Grades = {
+	Brilliant = { color = Kit.hex("#1BA7A0"), glyph = "!!" },
+	Great = { color = Kit.hex("#5B87B0"), glyph = "!" },
+	Best = { color = Kit.hex("#5E9B45"), glyph = "★" },
+	Excellent = { color = Kit.hex("#7DAF4E"), glyph = "✓" },
+	Good = { color = Kit.hex("#788F5C"), glyph = "✓" },
+	Book = { color = Kit.hex("#A8855F"), glyph = "📖" },
+	Forced = { color = Kit.hex("#8EA98A"), glyph = "→" },
+	Inaccuracy = { color = Kit.hex("#EDB83D"), glyph = "?!" },
+	Mistake = { color = Kit.hex("#E8892B"), glyph = "?" },
+	Blunder = { color = Kit.hex("#C9342F"), glyph = "??" },
+}
+
+-- new("Frame", {Size=...}, {children}) ; Parent goes last so properties apply before it shows.
+function Kit.new(class, props, children)
+	local inst = Instance.new(class)
+	local parent = nil
+	for k, v in pairs(props or {}) do
+		if k == "Parent" then
+			parent = v
+		else
+			inst[k] = v
+		end
+	end
+	for _, c in ipairs(children or {}) do
+		c.Parent = inst
+	end
+	inst.Parent = parent
+	return inst
+end
+
+function Kit.corner(parent, px)
+	return Kit.new("UICorner", { CornerRadius = UDim.new(0, px or 10), Parent = parent })
+end
+
+function Kit.stroke(parent, color, thickness, transparency)
+	return Kit.new("UIStroke", {
+		Color = color or Kit.C.accent,
+		Thickness = thickness or 1,
+		Transparency = transparency or 0,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+		Parent = parent,
+	})
+end
+
+function Kit.pad(parent, px)
+	local u = UDim.new(0, px)
+	return Kit.new("UIPadding", { PaddingLeft = u, PaddingRight = u, PaddingTop = u, PaddingBottom = u, Parent = parent })
+end
+
+function Kit.list(parent, horizontal, gap, align)
+	return Kit.new("UIListLayout", {
+		FillDirection = horizontal and Enum.FillDirection.Horizontal or Enum.FillDirection.Vertical,
+		Padding = UDim.new(0, gap or 8),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		HorizontalAlignment = align or Enum.HorizontalAlignment.Left,
+		VerticalAlignment = horizontal and Enum.VerticalAlignment.Center or Enum.VerticalAlignment.Top,
+		Parent = parent,
+	})
+end
+
+function Kit.tween(obj, seconds, props, style, dir)
+	local t = TweenService:Create(
+		obj,
+		TweenInfo.new(seconds, style or Enum.EasingStyle.Quad, dir or Enum.EasingDirection.Out),
+		props
+	)
+	t:Play()
+	return t
+end
+
+function Kit.frame(parent, props)
+	props = props or {}
+	props.Parent = parent
+	if props.BackgroundColor3 == nil then
+		props.BackgroundColor3 = Kit.C.panel
+	end
+	if props.BorderSizePixel == nil then
+		props.BorderSizePixel = 0
+	end
+	return Kit.new("Frame", props)
+end
+
+-- Scaled text that never grows past maxSize (readability on big screens).
+function Kit.text(parent, text, props, maxSize)
+	props = props or {}
+	props.Parent = parent
+	props.Text = text
+	props.BackgroundTransparency = 1
+	if props.TextColor3 == nil then
+		props.TextColor3 = Kit.C.ink
+	end
+	if props.Font == nil then
+		props.Font = Kit.Body
+	end
+	props.TextScaled = true
+	if props.TextWrapped == nil then
+		props.TextWrapped = true
+	end
+	local l = Kit.new("TextLabel", props)
+	Kit.new("UITextSizeConstraint", { MaxTextSize = maxSize or 22, MinTextSize = 8, Parent = l })
+	return l
+end
+
+-- Styled button. style: "primary" | "ghost" | "danger" | "good". Height >= 44 px is the caller's job.
+function Kit.button(parent, label, style, onClick, props)
+	local bg = Kit.C.panel2
+	local fg = Kit.C.ink
+	if style == "primary" then
+		bg = Kit.C.accent
+	elseif style == "danger" then
+		bg = Kit.C.red
+	elseif style == "good" then
+		bg = Kit.C.good
+		fg = Kit.C.inkDark
+	end
+	props = props or {}
+	props.Parent = parent
+	props.Text = label
+	props.AutoButtonColor = false
+	props.BackgroundColor3 = bg
+	props.BorderSizePixel = 0
+	props.TextColor3 = fg
+	if props.Font == nil then
+		props.Font = Kit.Bold
+	end
+	props.TextScaled = true
+	if props.Size == nil then
+		props.Size = UDim2.new(1, 0, 0, 52)
+	end
+	local b = Kit.new("TextButton", props)
+	Kit.corner(b, 10)
+	Kit.new("UITextSizeConstraint", { MaxTextSize = 22, MinTextSize = 10, Parent = b })
+	Kit.new("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10), PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8), Parent = b })
+	if style == "ghost" then
+		Kit.stroke(b, Kit.C.accent, 1.5)
+	end
+	local scale = Kit.new("UIScale", { Parent = b })
+	b.MouseEnter:Connect(function()
+		Kit.tween(scale, 0.1, { Scale = 1.03 })
+	end)
+	b.MouseLeave:Connect(function()
+		Kit.tween(scale, 0.1, { Scale = 1 })
+	end)
+	b.MouseButton1Down:Connect(function()
+		Kit.tween(scale, 0.06, { Scale = 0.96 })
+	end)
+	b.MouseButton1Up:Connect(function()
+		Kit.tween(scale, 0.1, { Scale = 1 })
+	end)
+	if onClick then
+		b.Activated:Connect(onClick)
+	end
+	return b
+end
+
+function Kit.scroll(parent, props)
+	props = props or {}
+	props.Parent = parent
+	props.BackgroundTransparency = 1
+	props.BorderSizePixel = 0
+	props.ScrollBarThickness = 6
+	props.ScrollBarImageColor3 = Kit.C.accent
+	props.CanvasSize = UDim2.new()
+	props.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	props.ScrollingDirection = Enum.ScrollingDirection.Y
+	return Kit.new("ScrollingFrame", props)
+end
+
+-- Grade badge (coloured pill with the grade glyph). Returns nil for unknown labels.
+function Kit.badge(parent, label, size)
+	local g = Kit.Grades[label or ""]
+	if not g then
+		return nil
+	end
+	local b = Kit.frame(parent, { Size = UDim2.fromOffset(size or 22, size or 22), BackgroundColor3 = g.color })
+	Kit.corner(b, 99)
+	Kit.text(b, g.glyph, { Size = UDim2.fromScale(1, 1), Font = Kit.Bold, TextColor3 = Kit.C.white }, 14)
+	return b
+end
+
+function Kit.rank(rating)
+	local r = Config.Ranks[1]
+	for _, e in ipairs(Config.Ranks) do
+		if (rating or 0) >= e.min then
+			r = e
+		end
+	end
+	return r
+end
+
+function Kit.titleName(id)
+	for _, t in ipairs(Config.Titles) do
+		if t.id == id then
+			return t.name
+		end
+	end
+	return ""
+end
+
+function Kit.clock(seconds)
+	seconds = math.max(0, seconds or 0)
+	if seconds < 10 then
+		return string.format("0:%04.1f", seconds)
+	end
+	local s = math.floor(seconds)
+	return string.format("%d:%02d", math.floor(s / 60), s % 60)
+end
+
+-- Accept a player given as a table {name=, rating=, userId=, title=} or as a plain name string.
+function Kit.who(p)
+	if type(p) == "table" then
+		return p
+	end
+	return { name = tostring(p or "?") }
+end
+
+function Kit.clear(frame)
+	for _, c in ipairs(frame:GetChildren()) do
+		if c:IsA("GuiObject") then
+			c:Destroy()
+		end
+	end
+end
+
+return Kit
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000017"><Properties><string name="Name">Match</string><ProtectedString name="Source"><![CDATA[-- Match screen (players and spectators): board, player cards + clocks, move list, actions,
+-- draw prompt, game-over modal with review, reactions. Server is authoritative; clocks here
+-- only count down locally between server updates.
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
+local Kit = require(script.Parent.Kit)
+local BoardView = require(script.Parent.BoardView)
+local Menu = require(script.Parent.Menu)
+local Replay = require(script.Parent.Replay)
+local Fx = require(script.Parent.Parent:WaitForChild("Fx"):WaitForChild("Fx"))
+
+local Match = {}
+Match.__index = Match
+
+local LOW_TIME = 20
+local CARD_H = 56
+local REASONS = {
+	checkmate = "by checkmate", resign = "by resignation", resignation = "by resignation", timeout = "on time",
+	stalemate = "by stalemate", repetition = "by repetition", fifty = "by the 50-move rule",
+	insufficient = "by insufficient material", agreement = "by agreement", abandon = "by abandonment", abort = "game aborted",
+}
+
+local function other(c)
+	return c == "w" and "b" or "w"
+end
+
+local function playerCard(parent)
+	local f = Kit.frame(parent, { Size = UDim2.new(0, 300, 0, CARD_H) })
+	Kit.corner(f, 12)
+	local name = Kit.text(f, "", { Size = UDim2.new(1, -150, 0, 24), Position = UDim2.fromOffset(14, 6), Font = Kit.Bold, TextXAlignment = Enum.TextXAlignment.Left }, 20)
+	local sub = Kit.text(f, "", { Size = UDim2.new(1, -150, 0, 18), Position = UDim2.fromOffset(14, 31), RichText = true, TextColor3 = Kit.C.muted, TextXAlignment = Enum.TextXAlignment.Left }, 15)
+	local box = Kit.frame(f, { Size = UDim2.new(0, 124, 1, -12), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -6, 0.5, 0), BackgroundColor3 = Kit.C.panel2 })
+	Kit.corner(box, 8)
+	local clock = Kit.text(box, "0:00", { Size = UDim2.fromScale(1, 1), Font = Enum.Font.RobotoMono, TextColor3 = Kit.C.muted }, 30)
+	return { frame = f, name = name, sub = sub, box = box, clock = clock }
+end
+
+function Match.new(app)
+	local self = setmetatable({ app = app, cells = {}, rows = {}, hist = {}, clocks = { w = 0, b = 0 }, stamp = os.clock(), ply = 0, startPly = 0, over = true }, Match)
+	local f = Kit.new("Frame", { Name = "Match", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Visible = false, Parent = app.stage })
+	self.frame = f
+	self.cards = { top = playerCard(f), bottom = playerCard(f) }
+	self.boardHost = Kit.new("Frame", { BackgroundTransparency = 1, Parent = f })
+	self.view = BoardView.new(self.boardHost, {
+		onMove = function(from, to, promo)
+			app.send("move", { id = self.id, from = from, to = to, promo = promo })
+		end,
+	})
+
+	local side = Kit.frame(f, {})
+	Kit.corner(side, 14)
+	Kit.pad(side, 10)
+	self.side = side
+	self.status = Kit.text(side, "", { Size = UDim2.new(1, 0, 0, 26), Font = Kit.Bold, TextColor3 = Kit.C.muted, TextXAlignment = Enum.TextXAlignment.Left }, 18)
+	self.moves = Kit.scroll(side, { Position = UDim2.fromOffset(0, 32) })
+	Kit.list(self.moves, false, 2)
+
+	self.actions = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 52), Parent = side })
+	Kit.list(self.actions, true, 8)
+	self.drawBtn = Kit.button(self.actions, "½ Draw", nil, function()
+		app.send("offerDraw", { id = self.id })
+		app.toast("Draw offered")
+	end, { Size = UDim2.new(0.5, -4, 1, 0), LayoutOrder = 1 })
+	self.resignBtn = Kit.button(self.actions, "🏳 Resign", "danger", function()
+		app.modal("RESIGN?", "This counts as a loss.", {
+			{ "Keep playing", "ghost" },
+			{ "Resign", "danger", function()
+				app.send("resign", { id = self.id })
+			end },
+		})
+	end, { Size = UDim2.new(0.5, -4, 1, 0), LayoutOrder = 2 })
+	self.leaveBtn = Kit.button(self.actions, "◀ Leave", "ghost", function()
+		app.send("leaveMatch")
+		app.show("home")
+	end, { Size = UDim2.new(1, 0, 1, 0), LayoutOrder = 3 })
+
+	self.reactBar = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 48), Parent = side })
+	Kit.list(self.reactBar, true, 4, Enum.HorizontalAlignment.Center)
+	local lastReact = 0
+	for i, e in ipairs(Config.ReactionEmoji) do
+		local b = Kit.button(self.reactBar, e, nil, function()
+			if os.clock() - lastReact < 1 / Config.Net.maxActionsPerSecond * 3 then
+				return
+			end
+			lastReact = os.clock()
+			app.send("react", { id = self.id, emoji = e })
+		end, { Size = UDim2.new(1 / #Config.ReactionEmoji, -4, 1, 0), LayoutOrder = i })
+		b.UIPadding.PaddingLeft = UDim.new(0, 2)
+		b.UIPadding.PaddingRight = UDim.new(0, 2)
+	end
+
+	self.react = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(0, 70, 1, 0), AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromScale(1, 0), ZIndex = 5, Parent = f })
+
+	f:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		self:layout()
+	end)
+	RunService.Heartbeat:Connect(function()
+		if f.Visible then
+			self:tickClocks()
+		end
+	end)
+	return self
+end
+
+function Match:layout()
+	local s = self.app.scale()
+	local W, H = self.frame.AbsoluteSize.X / s, self.frame.AbsoluteSize.Y / s
+	if W <= 0 or H <= 0 then
+		return
+	end
+	local pad, gap = 12, 8
+	local col = CARD_H + gap
+	local b, x, y, sx, sy, sw, sh
+	if W >= H * 1.15 then -- landscape: board column left, panel right
+		b = math.min(H - 2 * pad - 2 * col, W * 0.62)
+		x, y = pad, math.max(pad, (H - b - 2 * col) / 2)
+		sx, sy = x + b + pad, pad
+		sw, sh = W - b - 3 * pad - 60, H - 2 * pad
+	else -- portrait: stacked, panel below
+		b = math.min(W - 2 * pad, H - 2 * pad - 2 * col - 170)
+		x, y = (W - b) / 2, pad
+		sx, sy = pad, y + 2 * col + b + gap
+		sw, sh = W - 2 * pad, H - sy - pad
+	end
+	b = math.max(b, 120)
+	self.cards.top.frame.Position = UDim2.fromOffset(x, y)
+	self.cards.top.frame.Size = UDim2.fromOffset(b, CARD_H)
+	self.boardHost.Position = UDim2.fromOffset(x, y + col)
+	self.boardHost.Size = UDim2.fromOffset(b, b)
+	self.cards.bottom.frame.Position = UDim2.fromOffset(x, y + col + b + gap)
+	self.cards.bottom.frame.Size = UDim2.fromOffset(b, CARD_H)
+	self.side.Position = UDim2.fromOffset(sx, sy)
+	self.side.Size = UDim2.fromOffset(math.max(sw, 160), math.max(sh, 120))
+	local bottom = 52 + 8
+	if self.reactBar.Visible then
+		self.reactBar.Position = UDim2.new(0, 0, 1, -48)
+		self.actions.Position = UDim2.new(0, 0, 1, -48 - 8 - 52)
+		bottom = bottom + 56
+	else
+		self.actions.Position = UDim2.new(0, 0, 1, -52)
+	end
+	self.moves.Size = UDim2.new(1, 0, 1, -32 - bottom)
+end
+
+function Match:refreshCosmetics()
+	local eq = self.app.equipped()
+	local b = Config.Boards[eq.board] or Config.Boards[Config.DefaultEquip.board]
+	self.view:setColors(Kit.hex(b.light), Kit.hex(b.dark))
+	self.view:setPieceSet((string.gsub(eq.pieces or "", "^pieces_", "")))
+end
+
+function Match:cardFor(color)
+	if color == self.bottomColor then
+		return self.cards.bottom
+	end
+	return self.cards.top
+end
+
+function Match:running()
+	if self.over or self.ply < 1 then
+		return nil
+	end
+	return self.view:turn()
+end
+
+function Match:clockNow(c)
+	local t = self.clocks[c] or 0
+	if self:running() == c then
+		t = t - (os.clock() - self.stamp)
+	end
+	return math.max(0, t)
+end
+
+function Match:tickClocks()
+	local run = self:running()
+	for _, c in ipairs({ "w", "b" }) do
+		local card = self:cardFor(c)
+		local t = self:clockNow(c)
+		card.clock.Text = Kit.clock(t)
+		if run == c then
+			if t < LOW_TIME then
+				local pulse = (math.sin(os.clock() * 8) + 1) / 2
+				card.box.BackgroundColor3 = Kit.C.red:Lerp(Kit.hex("#E2675C"), pulse)
+				card.clock.TextColor3 = Kit.C.white
+				local sec = math.ceil(t)
+				if c == self.color and t < 10 and sec ~= self.lastTick then
+					self.lastTick = sec
+					self.app.fx:sound("tick")
+				end
+			else
+				card.box.BackgroundColor3 = Kit.C.ink
+				card.clock.TextColor3 = Kit.C.inkDark
+			end
+		else
+			card.box.BackgroundColor3 = Kit.C.panel2
+			card.clock.TextColor3 = Kit.C.muted
+		end
+	end
+end
+
+function Match:freezeClocks()
+	self.clocks = { w = self:clockNow("w"), b = self:clockNow("b") }
+	self.stamp = os.clock()
+end
+
+function Match:clearMoves()
+	for _, r in pairs(self.rows) do
+		r:Destroy()
+	end
+	self.rows, self.cells = {}, {}
+end
+
+-- ply 0 = White's first move of the game.
+function Match:addMove(ply, san, label)
+	local n = math.floor(ply / 2) + 1
+	local r = self.rows[n]
+	if not r then
+		r = Kit.frame(self.moves, { Size = UDim2.new(1, -8, 0, 32), LayoutOrder = n, BackgroundColor3 = (n % 2 == 0) and Kit.C.panel or Kit.C.panel2, BackgroundTransparency = 0.3 })
+		Kit.corner(r, 6)
+		Kit.text(r, tostring(n) .. ".", { Size = UDim2.new(0, 36, 1, -8), Position = UDim2.fromOffset(4, 4), TextColor3 = Kit.C.muted, TextXAlignment = Enum.TextXAlignment.Left }, 16)
+		self.rows[n] = r
+	end
+	local white = ply % 2 == 0
+	local cell = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(0.5, -22, 1, 0), Position = white and UDim2.fromOffset(40, 0) or UDim2.new(0.5, 20, 0, 0), Parent = r })
+	Kit.text(cell, san or "?", { Name = "San", Size = UDim2.new(1, -28, 1, -8), Position = UDim2.fromOffset(0, 4), Font = Kit.Bold, TextXAlignment = Enum.TextXAlignment.Left }, 17)
+	self.cells[ply] = cell
+	self:setBadge(ply, label)
+	task.defer(function()
+		self.moves.CanvasPosition = Vector2.new(0, math.max(0, self.moves.AbsoluteCanvasSize.Y))
+	end)
+end
+
+function Match:setBadge(ply, label)
+	local cell = self.cells[ply]
+	if not cell then
+		return
+	end
+	local old = cell:FindFirstChild("Badge")
+	if old then
+		old:Destroy()
+	end
+	local b = Kit.badge(cell, label, 22)
+	if b then
+		b.Name = "Badge"
+		b.AnchorPoint = Vector2.new(1, 0.5)
+		b.Position = UDim2.fromScale(1, 0.5)
+	end
+end
+
+local function startPly(fen)
+	local turn, full = string.match(fen or "", "^%S+%s+(%a)%s+%S+%s+%S+%s+%d+%s+(%d+)")
+	return (math.max(1, tonumber(full) or 1) - 1) * 2 + ((turn == "b") and 1 or 0)
+end
+
+-- p: matchStart {id, white, black, fen, tc, color, ranked, mode, spectator, clocks?}
+function Match:start(p)
+	local app = self.app
+	self.id = p.id
+	self.spectator = p.spectator and true or false
+	self.color = (not self.spectator) and p.color or nil
+	self.bottomColor = (self.color == "b") and "b" or "w"
+	self.ranked = p.ranked and true or false
+	app.rankedLive = self.ranked
+	self.players = { w = Kit.who(p.white), b = Kit.who(p.black) }
+	local tc = Config.TimeControls[p.tc] or (type(p.tc) == "table" and p.tc) or Config.TimeControls[Config.DefaultTimeControl]
+	self.tcName = Config.TimeControls[p.tc] and Menu.tcLabel(p.tc) or ""
+	self.clocks = p.clocks or { w = tc.base, b = tc.base }
+	self.stamp = os.clock()
+	self.startPly = startPly(p.fen)
+	self.ply = self.startPly
+	self.hist = { { fen = p.fen } }
+	self.over, self.mating, self.pendingEnd = false, false, nil
+	if self.endClose then
+		self.endClose()
+		self.endClose = nil
+	end
+	self:clearMoves()
+	self:refreshCosmetics()
+	self.view:setFlipped(self.color == "b")
+	self.view:setPosition(p.fen, nil, false)
+	self.view:setInteractive(self.color)
+	for _, c in ipairs({ "w", "b" }) do
+		local who = self.players[c]
+		local card = self:cardFor(c)
+		local rank = Kit.rank(who.rating or 0)
+		card.name.Text = (c == "w" and "♔ " or "♚ ") .. tostring(who.name)
+		local sub = who.rating and ('<font color="' .. rank.color .. '">' .. tostring(who.rating) .. "</font>") or ""
+		if who.title and who.title ~= "" then
+			sub = sub .. "  " .. Kit.titleName(who.title)
+		end
+		card.sub.Text = sub
+	end
+	local mode = self.spectator and "👀 Spectating" or (self.ranked and "🏆 Ranked" or "Casual")
+	self.status.Text = mode .. (self.tcName ~= "" and (" · " .. self.tcName) or "")
+	self.drawBtn.Visible = not self.spectator
+	self.resignBtn.Visible = not self.spectator
+	self.leaveBtn.Visible = self.spectator
+	self.reactBar.Visible = self.spectator
+	self:layout()
+end
+
+-- p: move {id, uci, san, fen, clocks={w,b}, events, threats, label}
+function Match:onMove(p)
+	if p.id and self.id and p.id ~= self.id then
+		return
+	end
+	local sq = Fx.squares(p.uci)
+	self:freezeClocks()
+	self.view:setPosition(p.fen, sq, true)
+	self:addMove(self.ply, p.san, p.label)
+	self.ply = self.ply + 1
+	table.insert(self.hist, { fen = p.fen, uci = p.uci, san = p.san, label = p.label, events = p.events, threats = p.threats })
+	if p.clocks then
+		self.clocks = { w = tonumber(p.clocks.w) or self.clocks.w, b = tonumber(p.clocks.b) or self.clocks.b }
+		self.stamp = os.clock()
+	end
+	local fx = self.app.fx
+	fx:move(self.view, p)
+	local mate = string.sub(p.san or "", -1) == "#"
+	for _, e in ipairs(p.events or {}) do
+		if e == "CHECKMATE" then
+			mate = true
+		end
+	end
+	if mate then
+		self.mating = true
+		fx:mate(self.view, function()
+			self.mating = false
+			if self.pendingEnd then
+				local e = self.pendingEnd
+				self.pendingEnd = nil
+				self:showEnd(e)
+			end
+		end)
+	end
+end
+
+function Match:onDrawOffer(p)
+	if self.spectator or self.over or (p.id and p.id ~= self.id) then
+		return
+	end
+	local app = self.app
+	app.modal("½ DRAW OFFERED", "Your opponent offers a draw.", {
+		{ "Decline", "ghost", function()
+			app.send("answerDraw", { id = self.id, yes = false })
+		end },
+		{ "Accept", "good", function()
+			app.send("answerDraw", { id = self.id, yes = true })
+		end },
+	})
+end
+
+function Match:onReaction(p)
+	if not self.frame.Visible or (p.id and p.id ~= self.id) then
+		return
+	end
+	local l = Kit.text(self.react, tostring(p.emoji or ""), { Size = UDim2.fromOffset(52, 52), AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, math.random(-12, 12), 1, -10), ZIndex = 6 }, 44)
+	Kit.tween(l, 2.4, { Position = UDim2.new(0.5, math.random(-20, 20), 0.25, 0), TextTransparency = 1 }, Enum.EasingStyle.Sine)
+	task.delay(2.5, function()
+		l:Destroy()
+	end)
+end
+
+-- p: matchEnd {id, result, reason, ratings, review}
+function Match:onEnd(p)
+	if p.id and self.id and p.id ~= self.id then
+		return
+	end
+	self:freezeClocks()
+	self.over = true
+	self.app.rankedLive = false
+	self.view:setInteractive(nil)
+	for i, r in ipairs(type(p.review) == "table" and p.review or {}) do
+		self:setBadge(i - 1, r.label)
+	end
+	if self.mating then
+		self.pendingEnd = p
+	else
+		self:showEnd(p)
+	end
+end
+
+local function winner(result)
+	local r = string.lower(tostring(result or ""))
+	if r == "1-0" or r == "white" or r == "w" then
+		return "w"
+	elseif r == "0-1" or r == "black" or r == "b" then
+		return "b"
+	end
+	return nil
+end
+
+-- ratings[color] may be a number (delta) or {old=, new=, delta=} / {rating=, delta=}.
+local function ratingLine(r)
+	if type(r) == "number" then
+		r = { delta = r }
+	end
+	if type(r) ~= "table" then
+		return nil
+	end
+	local new = r.new or r.rating
+	local delta = r.delta or (r.new and r.old and r.new - r.old)
+	if not delta then
+		return nil
+	end
+	local color = delta >= 0 and "#81B64C" or "#E2675C"
+	local txt = '<font color="' .. color .. '">' .. (delta >= 0 and "+" or "") .. tostring(delta) .. "</font>"
+	if new then
+		txt = "Rating " .. tostring(new) .. "  " .. txt
+	end
+	return txt
+end
+
+function Match:showEnd(p)
+	local app = self.app
+	local w = winner(p.result)
+	local title = "DRAW"
+	if self.spectator then
+		if w then
+			title = (w == "w") and "WHITE WINS" or "BLACK WINS"
+		end
+	elseif w then
+		title = (w == self.color) and "YOU WON!" or "YOU LOST"
+		app.fx:sound(w == self.color and "win" or "lose")
+	end
+	local reason = REASONS[tostring(p.reason or "")] or tostring(p.reason or "")
+	local buttons
+	local function highlights()
+		Replay.play(app, { hist = self.hist, review = p.review, flipped = self.color == "b", startPly = self.startPly, players = self.players })
+		return true
+	end
+	if self.spectator then
+		buttons = {
+			{ "Leave", "ghost", function()
+				app.send("leaveMatch")
+				app.show("home")
+			end },
+			{ "🎬 Highlights", "primary", highlights },
+		}
+	else
+		buttons = {
+			{ "Rematch", "good", function()
+				app.send("rematch", { id = self.id })
+				app.toast("Rematch requested")
+				return true
+			end },
+			{ "New game", "ghost", function()
+				app.send("leaveMatch")
+				app.show("home")
+			end },
+			{ "🎬 Highlights", "primary", highlights },
+		}
+	end
+	local _, card, close = app.modal(title, reason, buttons)
+	self.endClose = close
+	local rl = ratingLine(self.color and type(p.ratings) == "table" and p.ratings[self.color])
+	if rl then
+		Kit.text(card, rl, { Size = UDim2.new(1, 0, 0, 30), Font = Kit.Bold, RichText = true, LayoutOrder = 3 }, 26)
+	end
+	local review = type(p.review) == "table" and p.review or {}
+	if #review > 0 then
+		local list = Kit.scroll(card, { Size = UDim2.new(1, 0, 0, 190), LayoutOrder = 4 })
+		Kit.list(list, false, 4)
+		for i, r in ipairs(review) do
+			local h = self.hist[i + 1 - self.startPly]
+			local san = r.san or (h and h.san) or "?"
+			local ply = i - 1
+			local line = Kit.frame(list, { Size = UDim2.new(1, -10, 0, 30), BackgroundColor3 = Kit.C.panel2, LayoutOrder = i })
+			Kit.corner(line, 6)
+			local num = tostring(math.floor(ply / 2) + 1) .. ((ply % 2 == 0) and ". " or "... ")
+			local evs = {}
+			for _, e in ipairs(r.events or {}) do
+				if Config.Events[e] then
+					table.insert(evs, Config.Events[e].text)
+				end
+			end
+			local b = Kit.badge(line, r.label, 22)
+			if b then
+				b.Position = UDim2.fromOffset(4, 4)
+			end
+			local g = Kit.Grades[r.label or ""]
+			local labelTxt = r.label and ('<font color="#' .. (g and g.color:ToHex() or "A89A85") .. '">' .. r.label .. "</font>") or ""
+			Kit.text(line, num .. san .. "  " .. labelTxt .. (#evs > 0 and ("  · " .. table.concat(evs, " · ")) or ""), {
+				Size = UDim2.new(1, -36, 1, -8), Position = UDim2.fromOffset(32, 4), RichText = true, TextXAlignment = Enum.TextXAlignment.Left,
+			}, 16)
+		end
+	end
+end
+
+return Match
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000018"><Properties><string name="Name">Menu</string><ProtectedString name="Source"><![CDATA[-- Home / Play menu and its pages: AI, puzzles, friends, spectate, leaderboard, profile, shop,
+-- settings; plus the queue screen and incoming-challenge prompt.
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local SocialService = game:GetService("SocialService")
+
+local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
+local Kit = require(script.Parent.Kit)
+
+local Menu = {}
+Menu.__index = Menu
+
+local TC_ORDER = { "bullet", "blitz", "rapid" }
+local KIND_NAMES = { board = "Boards", pieces = "Pieces", mateFx = "Checkmate Effects", frame = "Avatar Frames", sounds = "Sound Packs" }
+local KIND_ORDER = { "board", "pieces", "mateFx", "frame", "sounds" }
+local KIND_ICON = { pieces = "♞", mateFx = "🎉", frame = "🖼️", sounds = "🔊" }
+local SETTING_ROWS = {
+	{ "banners", "Event banners + particles" },
+	{ "emoji", "Emoji over pieces" },
+	{ "shake", "Screen shake" },
+	{ "zoom", "Board zoom on big moments" },
+	{ "sounds", "Sounds" },
+	{ "competitive", "Competitive mode (no effects in ranked)" },
+}
+
+local function tcLabel(id)
+	local tc = Config.TimeControls[id]
+	if not tc then
+		return tostring(id or "")
+	end
+	return tc.name .. " " .. tostring(math.floor(tc.base / 60)) .. "+" .. tostring(tc.inc)
+end
+Menu.tcLabel = tcLabel
+
+local function column(parent, maxW)
+	local s = Kit.scroll(parent, { Size = UDim2.fromScale(1, 1) })
+	local inner = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Parent = s })
+	Kit.new("UIPadding", { PaddingTop = UDim.new(0, 16), PaddingBottom = UDim.new(0, 24), PaddingLeft = UDim.new(0, 16), PaddingRight = UDim.new(0, 16), Parent = s })
+	Kit.list(s, false, 0, Enum.HorizontalAlignment.Center)
+	Kit.new("UISizeConstraint", { MaxSize = Vector2.new(maxW or 620, math.huge), Parent = inner })
+	Kit.list(inner, false, 12, Enum.HorizontalAlignment.Center)
+	return inner, s
+end
+
+local function card(parent, order, h)
+	local c = Kit.frame(parent, { Size = UDim2.new(1, 0, 0, h or 0), AutomaticSize = h and Enum.AutomaticSize.None or Enum.AutomaticSize.Y, LayoutOrder = order or 0 })
+	Kit.corner(c, 14)
+	Kit.stroke(c, Kit.C.accent, 1, 0.55)
+	Kit.pad(c, 14)
+	return c
+end
+
+local function heading(parent, text, order)
+	return Kit.text(parent, text, { Size = UDim2.new(1, 0, 0, 30), Font = Kit.Display, TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = order or 0 }, 30)
+end
+
+-- Segmented pill row. items = { {id, label} }; returns a refresh function.
+local function segmented(parent, items, get, set, order)
+	local row = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 48), LayoutOrder = order or 0, Parent = parent })
+	Kit.list(row, true, 8)
+	local btns = {}
+	local function paint()
+		for id, b in pairs(btns) do
+			local on = get() == id
+			b.BackgroundColor3 = on and Kit.C.ink or Kit.C.panel2
+			b.TextColor3 = on and Kit.C.inkDark or Kit.C.ink
+		end
+	end
+	for i, it in ipairs(items) do
+		btns[it[1]] = Kit.button(row, it[2], nil, function()
+			set(it[1])
+			paint()
+		end, { Size = UDim2.new(1 / #items, -8, 1, 0), LayoutOrder = i })
+	end
+	paint()
+	return paint
+end
+
+function Menu.new(app)
+	local self = setmetatable({ app = app, mode = "casual", tc = Config.DefaultTimeControl, page = nil }, Menu)
+	self.frame = Kit.new("Frame", { Name = "Menu", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Parent = app.stage })
+	self.home = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Parent = self.frame })
+	self.pageHost = Kit.frame(self.frame, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Kit.C.bg, Visible = false, ZIndex = 2 })
+	self:buildHome()
+	return self
+end
+
+function Menu:buildHome()
+	local app = self.app
+	local col = column(self.home, 620)
+
+	local play = card(col, 1)
+	Kit.list(play, false, 10)
+	heading(play, "PLAY", 1)
+	self.paintMode = segmented(play, { { "casual", "Casual" }, { "ranked", "Ranked 🏆" } }, function()
+		return self.mode
+	end, function(v)
+		self.mode = v
+	end, 2)
+	local tcs = {}
+	for _, id in ipairs(TC_ORDER) do
+		table.insert(tcs, { id, tcLabel(id) })
+	end
+	self.paintTc = segmented(play, tcs, function()
+		return self.tc
+	end, function(v)
+		self.tc = v
+	end, 3)
+	local big = Kit.button(play, "PLAY", "danger", function()
+		app.send("queue", { mode = self.mode, tc = self.tc })
+		self:queue({ searching = true, mode = self.mode, tc = self.tc })
+	end, { Size = UDim2.new(1, 0, 0, 76), Font = Kit.Display, LayoutOrder = 4 })
+	big:FindFirstChildOfClass("UITextSizeConstraint").MaxTextSize = 48
+	big.BackgroundColor3 = Color3.new(1, 1, 1) -- the gradient carries the colour
+	Kit.new("UIGradient", { Rotation = 90, Color = ColorSequence.new(Kit.hex("#C4262A"), Kit.C.red), Parent = big })
+
+	local grid = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 2, Parent = col })
+	Kit.new("UIGridLayout", { CellSize = UDim2.new(0.5, -6, 0, 72), CellPadding = UDim2.fromOffset(12, 12), SortOrder = Enum.SortOrder.LayoutOrder, Parent = grid })
+	local tiles = {
+		{ "🤖  Play vs AI", function() self:open("ai") end },
+		{ "🧩  Daily Puzzle", function() self:startPuzzle("daily") end },
+		{ "⚡  Puzzle Rush", function() self:startPuzzle("rush") end },
+		{ "⚔️  Challenge a Friend", function() self:open("friends") end },
+		{ "📨  Invite Friends", function() self:invite() end },
+		{ "👀  Spectate", function() self:open("spectate") end },
+		{ "🏆  Leaderboard", function() self:open("leaderboard") end },
+		{ "👤  Profile", function() self:open("profile") end },
+		{ "🛒  Shop", function() self:open("shop") end },
+		{ "⚙️  Settings", function() self:open("settings") end },
+	}
+	for i, t in ipairs(tiles) do
+		local b = Kit.button(grid, t[1], "ghost", t[2], { LayoutOrder = i })
+		b.BackgroundColor3 = Kit.C.panel
+	end
+	Kit.text(col, "Fair play: Roblox matches only. Don't use this or any engine in games elsewhere.", { Size = UDim2.new(1, 0, 0, 32), TextColor3 = Kit.C.muted, LayoutOrder = 3 }, 14)
+end
+
+function Menu:startPuzzle(kind)
+	self.app.puzzle.kind = kind
+	self.app.send("puzzleStart", { kind = kind })
+end
+
+function Menu:invite()
+	local app = self.app
+	task.spawn(function()
+		local ok, can = pcall(function()
+			return SocialService:CanSendGameInviteAsync(app.player)
+		end)
+		if ok and can then
+			pcall(function()
+				SocialService:PromptGameInvite(app.player)
+			end)
+		else
+			app.toast("Invites aren't available right now")
+		end
+	end)
+end
+
+-- Pages -------------------------------------------------------------------------------------
+-- name: "ai" | "puzzle" | "friends" | "spectate" | "leaderboard" | "profile" | "shop" | "settings" | "ranked"
+function Menu:open(name)
+	if name == "ranked" then
+		self:close()
+		self.mode = "ranked"
+		self.paintMode()
+		return
+	end
+	local builder = self["page_" .. tostring(name)]
+	if not builder then
+		return
+	end
+	self.page = name
+	Kit.clear(self.pageHost)
+	self.pageHost.Visible = true
+	local head = Kit.frame(self.pageHost, { Size = UDim2.new(1, 0, 0, 64), BackgroundColor3 = Kit.C.panel })
+	Kit.new("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12), Parent = head })
+	Kit.list(head, true, 12)
+	Kit.button(head, "◀  Back", "ghost", function()
+		self:close()
+	end, { Size = UDim2.fromOffset(120, 48) })
+	self.pageTitle = Kit.text(head, "", { Size = UDim2.new(1, -140, 0, 40), Font = Kit.Display, TextXAlignment = Enum.TextXAlignment.Left }, 36)
+	local body = Kit.new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 64), Size = UDim2.new(1, 0, 1, -64), Parent = self.pageHost })
+	local col = column(body, 620)
+	builder(self, col)
+end
+
+function Menu:close()
+	self.page = nil
+	self.pageHost.Visible = false
+	Kit.clear(self.pageHost)
+end
+
+function Menu:refresh()
+	if self.page == "profile" or self.page == "shop" or self.page == "settings" then
+		self:open(self.page)
+	end
+end
+
+local function row(parent, order, h)
+	local r = Kit.frame(parent, { Size = UDim2.new(1, 0, 0, h or 60), LayoutOrder = order or 0 })
+	Kit.corner(r, 12)
+	Kit.new("UIPadding", { PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 10), Parent = r })
+	return r
+end
+
+local function rowText(r, text, color, w)
+	return Kit.text(r, text, { Size = UDim2.new(w or 0.62, 0, 1, -12), Position = UDim2.fromOffset(0, 6), Font = Kit.Bold, TextColor3 = color or Kit.C.ink, TextXAlignment = Enum.TextXAlignment.Left, RichText = true }, 20)
+end
+
+local function rowButton(r, label, style, fn, w)
+	return Kit.button(r, label, style, fn, { Size = UDim2.new(0, w or 130, 0, 46), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.fromScale(1, 0.5) })
+end
+
+local function loading(parent)
+	return Kit.text(parent, "Loading…", { Size = UDim2.new(1, 0, 0, 40), TextColor3 = Kit.C.muted, LayoutOrder = 999 }, 20)
+end
+
+function Menu:page_ai(col)
+	self.pageTitle.Text = "PLAY VS AI"
+	Kit.text(col, "Time control: " .. tcLabel(self.tc), { Size = UDim2.new(1, 0, 0, 28), TextColor3 = Kit.C.muted }, 18)
+	for i, lv in ipairs(Config.Engine.levels) do
+		local r = row(col, i, 72)
+		rowText(r, lv.name .. '\n<font color="#A89A85" size="14">Level ' .. i .. "</font>")
+		rowButton(r, "Play", "primary", function()
+			self.app.send("playAI", { level = i, tc = self.tc })
+			self:close()
+		end)
+	end
+end
+
+function Menu:page_puzzle(col)
+	self.pageTitle.Text = "PUZZLES"
+	Kit.button(col, "🧩  Daily Puzzle", "primary", function()
+		self:startPuzzle("daily")
+	end, { Size = UDim2.new(1, 0, 0, 64), LayoutOrder = 1 })
+	Kit.button(col, "⚡  Puzzle Rush", "danger", function()
+		self:startPuzzle("rush")
+	end, { Size = UDim2.new(1, 0, 0, 64), LayoutOrder = 2 })
+end
+
+function Menu:page_friends(col)
+	self.pageTitle.Text = "CHALLENGE"
+	Kit.text(col, "Players in this server · " .. tcLabel(self.tc), { Size = UDim2.new(1, 0, 0, 28), TextColor3 = Kit.C.muted }, 18)
+	local any = false
+	for i, p in ipairs(Players:GetPlayers()) do
+		if p ~= self.app.player then
+			any = true
+			local r = row(col, i)
+			rowText(r, p.DisplayName .. ' <font color="#A89A85" size="14">@' .. p.Name .. "</font>")
+			rowButton(r, "Challenge", "primary", function()
+				self.app.send("challenge", { userId = p.UserId, tc = self.tc })
+				self.app.toast("Challenge sent to " .. p.DisplayName)
+			end, 150)
+		end
+	end
+	if not any then
+		Kit.text(col, "Nobody else here yet. Invite a friend!", { Size = UDim2.new(1, 0, 0, 40), TextColor3 = Kit.C.muted, LayoutOrder = 50 }, 20)
+		Kit.button(col, "📨  Invite Friends", "primary", function()
+			self:invite()
+		end, { LayoutOrder = 51 })
+	end
+end
+
+function Menu:page_spectate(col)
+	self.pageTitle.Text = "LIVE GAMES"
+	local wait = loading(col)
+	task.spawn(function()
+		local list = self.app.query("matches")
+		if self.page ~= "spectate" or not wait.Parent then
+			return
+		end
+		wait:Destroy()
+		if type(list) ~= "table" or #list == 0 then
+			Kit.text(col, "No live games right now.", { Size = UDim2.new(1, 0, 0, 40), TextColor3 = Kit.C.muted }, 20)
+			return
+		end
+		for i, m in ipairs(list) do
+			local w, b = Kit.who(m.white), Kit.who(m.black)
+			local r = row(col, i, 68)
+			rowText(r, w.name .. " (" .. tostring(w.rating or "?") .. ")  vs  " .. b.name .. " (" .. tostring(b.rating or "?") .. ")" .. '\n<font color="#A89A85" size="14">' .. tcLabel(m.tc) .. (m.ranked and " · Ranked" or "") .. "</font>")
+			rowButton(r, "Watch", "primary", function()
+				self.app.send("spectate", { id = m.id })
+				self:close()
+			end, 110)
+		end
+	end)
+end
+
+function Menu:page_leaderboard(col)
+	self.pageTitle.Text = "LEADERBOARD"
+	local wait = loading(col)
+	task.spawn(function()
+		local list = self.app.query("leaderboard")
+		if self.page ~= "leaderboard" or not wait.Parent then
+			return
+		end
+		wait:Destroy()
+		for i, e in ipairs(type(list) == "table" and list or {}) do
+			local rank = Kit.rank(e.rating)
+			local r = row(col, i, 56)
+			if i <= 3 then
+				Kit.stroke(r, Kit.C.gold, 1.5, 0.3)
+			end
+			rowText(r, "#" .. i .. "  " .. tostring(e.name or "?"), nil, 0.6)
+			Kit.text(r, '<font color="' .. rank.color .. '">' .. rank.name .. "</font>  " .. tostring(e.rating or ""), {
+				Size = UDim2.new(0.38, 0, 1, -16), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.fromScale(1, 0.5), Font = Kit.Bold, RichText = true, TextXAlignment = Enum.TextXAlignment.Right,
+			}, 18)
+		end
+	end)
+end
+
+function Menu:page_profile(col)
+	local app = self.app
+	local p = app.profile
+	local rank = Kit.rank(p.rating)
+	self.pageTitle.Text = "PROFILE"
+	local top = card(col, 1, 110)
+	Kit.text(top, p.name, { Size = UDim2.new(1, 0, 0, 34), Font = Kit.Display, TextXAlignment = Enum.TextXAlignment.Left }, 34)
+	Kit.text(top, '<font color="' .. rank.color .. '">' .. rank.name .. "</font> · " .. tostring(p.rating) .. (p.level and (" · Level " .. tostring(p.level)) or ""), { Size = UDim2.new(1, 0, 0, 24), Position = UDim2.fromOffset(0, 38), Font = Kit.Bold, RichText = true, TextXAlignment = Enum.TextXAlignment.Left }, 20)
+	Kit.text(top, Kit.titleName(p.title), { Size = UDim2.new(1, 0, 0, 20), Position = UDim2.fromOffset(0, 64), TextColor3 = Kit.C.muted, TextXAlignment = Enum.TextXAlignment.Left }, 18)
+
+	heading(col, "STATS", 2)
+	local stats = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 3, Parent = col })
+	Kit.new("UIGridLayout", { CellSize = UDim2.new(1 / 3, -8, 0, 64), CellPadding = UDim2.fromOffset(8, 8), SortOrder = Enum.SortOrder.Name, Parent = stats })
+	for k, v in pairs(p.stats) do
+		if type(v) == "number" then
+			local s = Kit.frame(stats, { Name = k })
+			Kit.corner(s, 10)
+			Kit.text(s, tostring(v), { Size = UDim2.new(1, 0, 0.6, 0), Font = Kit.Display }, 28)
+			Kit.text(s, k, { Size = UDim2.new(1, 0, 0.35, 0), Position = UDim2.fromScale(0, 0.62), TextColor3 = Kit.C.muted }, 14)
+		end
+	end
+
+	heading(col, "TITLES", 4)
+	for i, t in ipairs(Config.Titles) do
+		local r = row(col, 100 + i, 56)
+		local has = p.titles[t.id]
+		rowText(r, t.name, has and Kit.C.ink or Kit.C.muted)
+		if p.title == t.id then
+			rowButton(r, "Equipped", "good", nil)
+		elseif has then
+			rowButton(r, "Equip", "primary", function()
+				app.send("equip", { itemId = t.id })
+			end)
+		else
+			rowButton(r, "🔒 " .. tostring(t.rule.atLeast) .. " " .. t.rule.stat, "ghost", nil, 170)
+		end
+	end
+
+	heading(col, "RECENT MATCHES", 200)
+	if #p.history == 0 then
+		Kit.text(col, "No games yet.", { Size = UDim2.new(1, 0, 0, 32), TextColor3 = Kit.C.muted, LayoutOrder = 201 }, 18)
+	end
+	for i, h in ipairs(p.history) do
+		local r = row(col, 300 + i, 52)
+		local res = tostring(h.result or "")
+		local color = Kit.C.muted
+		if res == "win" then
+			color = Kit.C.good
+		elseif res == "loss" then
+			color = Kit.hex("#E2675C")
+		end
+		rowText(r, string.upper(res) .. "  vs " .. tostring(Kit.who(h.opponent).name), color, 0.7)
+		local d = tonumber(h.delta or h.ratingDelta)
+		if d then
+			Kit.text(r, (d >= 0 and "+" or "") .. tostring(d), { Size = UDim2.new(0.25, 0, 1, -14), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.fromScale(1, 0.5), Font = Kit.Bold, TextColor3 = color, TextXAlignment = Enum.TextXAlignment.Right }, 18)
+		end
+	end
+end
+
+local function preview(parent, item)
+	local box = Kit.frame(parent, { Size = UDim2.fromOffset(52, 52), Position = UDim2.new(0, -4, 0.5, -26), BackgroundColor3 = Kit.C.panel2 })
+	Kit.corner(box, 8)
+	local b = Config.Boards[item.id]
+	if b then
+		box.ClipsDescendants = true
+		for i = 0, 3 do
+			local light = (i == 0 or i == 3)
+			Kit.frame(box, { Size = UDim2.fromScale(0.5, 0.5), Position = UDim2.fromScale((i % 2) * 0.5, math.floor(i / 2) * 0.5), BackgroundColor3 = Kit.hex(light and b.light or b.dark) })
+		end
+	else
+		local icon = KIND_ICON[item.kind] or "★"
+		if item.id == "mate_fire" then
+			icon = "🔥"
+		end
+		Kit.text(box, icon, { Size = UDim2.fromScale(1, 1) }, 30)
+	end
+end
+
+function Menu:page_shop(col)
+	local app = self.app
+	local p = app.profile
+	self.pageTitle.Text = "SHOP · 🪙 " .. tostring(p.coins)
+	local order = 0
+	for _, kind in ipairs(KIND_ORDER) do
+		order = order + 1
+		heading(col, string.upper(KIND_NAMES[kind]), order)
+		for _, item in ipairs(Config.Cosmetics) do
+			if item.kind == kind then
+				order = order + 1
+				local r = row(col, order, 72)
+				r.UIPadding.PaddingLeft = UDim.new(0, 70)
+				preview(r, item)
+				local price = item.price == 0 and "Free" or ("🪙 " .. tostring(item.price))
+				rowText(r, item.name .. '\n<font color="#A89A85" size="14">' .. price .. "</font>", nil, 0.55)
+				if p.equipped[kind] == item.id then
+					rowButton(r, "Equipped", "good", nil)
+				elseif p.owned[item.id] then
+					rowButton(r, "Equip", "primary", function()
+						app.send("equip", { itemId = item.id })
+					end)
+				else
+					local afford = (p.coins or 0) >= item.price
+					rowButton(r, "Buy " .. price, afford and "danger" or "ghost", function()
+						if not afford then
+							app.toast("Not enough coins. Win games and solve puzzles to earn more!")
+							return
+						end
+						app.modal("BUY " .. string.upper(item.name) .. "?", price .. " · cosmetic only", {
+							{ "Cancel", "ghost" },
+							{ "Buy", "danger", function()
+								app.send("buy", { itemId = item.id })
+							end },
+						})
+					end, 150)
+				end
+			end
+		end
+	end
+end
+
+function Menu:page_settings(col)
+	local app = self.app
+	self.pageTitle.Text = "SETTINGS"
+	for i, s in ipairs(SETTING_ROWS) do
+		local key = s[1]
+		local r = row(col, i, 64)
+		rowText(r, s[2], nil, 0.7)
+		local on = app.settings()[key] and true or false
+		local sw = Kit.new("TextButton", { Text = "", AutoButtonColor = false, Size = UDim2.fromOffset(72, 40), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.fromScale(1, 0.5), BackgroundColor3 = on and Kit.C.good or Kit.C.panel2, Parent = r })
+		Kit.corner(sw, 20)
+		Kit.stroke(sw, Kit.C.accent, 1, 0.4)
+		local knob = Kit.frame(sw, { Size = UDim2.fromOffset(32, 32), AnchorPoint = Vector2.new(0, 0.5), Position = on and UDim2.new(1, -36, 0.5, 0) or UDim2.new(0, 4, 0.5, 0), BackgroundColor3 = Kit.C.white })
+		Kit.corner(knob, 16)
+		sw.Activated:Connect(function()
+			local st = app.settings()
+			st[key] = not st[key]
+			local v = st[key]
+			Kit.tween(sw, 0.15, { BackgroundColor3 = v and Kit.C.good or Kit.C.panel2 })
+			Kit.tween(knob, 0.15, { Position = v and UDim2.new(1, -36, 0.5, 0) or UDim2.new(0, 4, 0.5, 0) })
+			app.send("settings", st)
+		end)
+	end
+end
+
+-- Queue screen ------------------------------------------------------------------------------
+-- p: { searching = bool, mode =, tc = }
+function Menu:queue(p)
+	local app = self.app
+	if p.searching == false then
+		if self.q then
+			self.q:Destroy()
+			self.q = nil
+		end
+		return
+	end
+	if self.q then
+		return
+	end
+	local q = Kit.frame(app.modals, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Kit.C.bg, BackgroundTransparency = 0.05, Active = true })
+	self.q = q
+	local ring = Kit.frame(q, { Size = UDim2.fromOffset(150, 150), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.38), BackgroundTransparency = 1 })
+	Kit.corner(ring, 75)
+	local st = Kit.stroke(ring, Kit.C.red, 8)
+	local grad = Kit.new("UIGradient", { Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.5, 0.2), NumberSequenceKeypoint.new(1, 1) }), Parent = st })
+	Kit.text(ring, "♚", { Size = UDim2.fromScale(0.6, 0.6), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Font = Enum.Font.SourceSans }, 80)
+	local title = Kit.text(q, "SEARCHING", { Size = UDim2.new(0.9, 0, 0, 56), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.38, 96), Font = Kit.Display }, 52)
+	local mode = p.mode or self.mode
+	local sub = Kit.text(q, (mode == "ranked" and "Ranked" or "Casual") .. " · " .. tcLabel(p.tc or self.tc), { Size = UDim2.new(0.9, 0, 0, 28), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.38, 156), TextColor3 = Kit.C.muted }, 22)
+	Kit.button(q, "Cancel", "ghost", function()
+		app.send("cancelQueue")
+		self:queue({ searching = false })
+	end, { Size = UDim2.fromOffset(200, 52), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.38, 200) })
+	local t0 = os.clock()
+	task.spawn(function()
+		while q.Parent do
+			local e = os.clock() - t0
+			grad.Rotation = (e * 240) % 360
+			title.Text = "SEARCHING" .. string.rep(".", math.floor(e * 2) % 4)
+			sub.Text = (mode == "ranked" and "Ranked" or "Casual") .. " · " .. tcLabel(p.tc or self.tc) .. " · " .. tostring(math.floor(e)) .. "s"
+			task.wait(0.03)
+		end
+	end)
+end
+
+-- Incoming challenge: p = { from = {userId,name} | userId, tc = }
+function Menu:challenge(p)
+	local app = self.app
+	local fromId = type(p.from) == "table" and p.from.userId or p.from
+	local name = type(p.from) == "table" and p.from.name or nil
+	local plr = fromId and Players:GetPlayerByUserId(fromId)
+	name = name or (plr and plr.DisplayName) or "Someone"
+	local answered = false
+	local function answer(yes)
+		answered = true
+		app.send("answerChallenge", { fromId = fromId, yes = yes })
+	end
+	local dim, _, close = app.modal("⚔️ CHALLENGE!", name .. " wants to play " .. tcLabel(p.tc), {
+		{ "Decline", "ghost", function()
+			answer(false)
+		end },
+		{ "Accept", "good", function()
+			answer(true)
+		end },
+	})
+	task.delay(Config.Match.rematchWindowSeconds, function()
+		if not answered and dim.Parent then
+			close()
+		end
+	end)
+end
+
+return Menu
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000019"><Properties><string name="Name">Replay</string><ProtectedString name="Source"><![CDATA[-- "Watch highlights": replays a finished game, quick through quiet moves, slow with banners and
+-- emoji at the big moments. "Hide UI" leaves only the board + effects for screen recording.
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
+local Kit = require(script.Parent.Kit)
+local BoardView = require(script.Parent.BoardView)
+local Fx = require(script.Parent.Parent:WaitForChild("Fx"):WaitForChild("Fx"))
+
+local Replay = {}
+
+local QUIET = 0.38 -- seconds per ordinary move
+local LEAD_IN = 0.6 -- pause before a highlight
+local HOLD = 2.3 -- pause after a highlight
+local SLOW_GLIDE = 0.45
+
+local function isMoment(m)
+	if m.label == "Brilliant" or m.label == "Blunder" or string.sub(m.san or "", -1) == "#" then
+		return true
+	end
+	for _, e in ipairs(m.events or {}) do
+		if Config.Events[e] and e ~= "KING_ATTACK" then
+			return true
+		end
+	end
+	return false
+end
+
+-- data: { hist = { {fen}, {fen, uci, san, label, events, threats}, ... }, review = {...}|nil,
+--         flipped = bool, startPly = number, players = {w=, b=} }
+function Replay.play(app, data)
+	local hist = data.hist or {}
+	local review = (data.startPly == 0 and type(data.review) == "table") and data.review or {}
+	local moves = {}
+	for j = 2, #hist do
+		local h, r = hist[j], review[j - 1] or {}
+		table.insert(moves, {
+			fen = h.fen, uci = h.uci, san = h.san,
+			label = r.label or h.label, events = r.events or h.events, threats = r.threats or h.threats,
+			ply = data.startPly + j - 2,
+		})
+	end
+
+	local ov = Kit.frame(app.modals, { Name = "Replay", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Kit.C.bg, ZIndex = 10, Active = true })
+	local host = Kit.new("Frame", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Parent = ov })
+	local view = BoardView.new(host, {})
+	local eq = app.equipped()
+	local b = Config.Boards[eq.board] or Config.Boards[Config.DefaultEquip.board]
+	view:setColors(Kit.hex(b.light), Kit.hex(b.dark))
+	view:setPieceSet((string.gsub(eq.pieces or "", "^pieces_", "")))
+	view:setFlipped(data.flipped)
+
+	local chrome = Kit.frame(ov, { Size = UDim2.new(1, 0, 0, 64), BackgroundColor3 = Kit.C.panel })
+	Kit.new("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12), Parent = chrome })
+	Kit.list(chrome, true, 8)
+	Kit.text(chrome, "🎬 HIGHLIGHTS", { Size = UDim2.new(1, -400, 0, 40), Font = Kit.Display, TextXAlignment = Enum.TextXAlignment.Left }, 34)
+	local caption = Kit.text(ov, "", { Size = UDim2.new(1, -24, 0, 44), AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -12), Font = Kit.Display, RichText = true }, 40)
+
+	local run = 0
+	local clean = false
+	local function place()
+		chrome.Visible = not clean
+		caption.Visible = not clean
+		host.Position = clean and UDim2.fromScale(0.5, 0.5) or UDim2.new(0.5, 0, 0.5, 6)
+		host.Size = clean and UDim2.new(1, -16, 1, -16) or UDim2.new(1, -24, 1, -64 - 68 - 12)
+	end
+	local function close()
+		run = run + 1
+		app.fx.stage = nil
+		view:destroy()
+		ov:Destroy()
+	end
+	local function play()
+		run = run + 1
+		local me = run
+		task.spawn(function()
+			view:setPosition(hist[1] and hist[1].fen or "", nil, false)
+			caption.Text = ""
+			task.wait(0.8)
+			for _, m in ipairs(moves) do
+				if run ~= me then
+					return
+				end
+				local big = isMoment(m)
+				if big then
+					task.wait(LEAD_IN)
+					if run ~= me then
+						return
+					end
+				end
+				local num = tostring(math.floor(m.ply / 2) + 1) .. ((m.ply % 2 == 0) and ". " or "... ")
+				local g = Kit.Grades[m.label or ""]
+				caption.Text = num .. tostring(m.san or "") .. (g and ('  <font color="#' .. g.color:ToHex() .. '">' .. g.glyph .. " " .. m.label .. "</font>") or "")
+				view:setPosition(m.fen, Fx.squares(m.uci), big and SLOW_GLIDE or true)
+				app.fx:move(view, m, big)
+				if string.sub(m.san or "", -1) == "#" then
+					app.fx:mate(view)
+				end
+				task.wait(big and HOLD or QUIET)
+			end
+			if run == me then
+				caption.Text = "GG"
+			end
+		end)
+	end
+
+	Kit.button(chrome, "Hide UI", nil, function()
+		clean = true
+		place()
+	end, { Size = UDim2.fromOffset(120, 48), LayoutOrder = 2 })
+	Kit.button(chrome, "↺ Again", "primary", play, { Size = UDim2.fromOffset(120, 48), LayoutOrder = 3 })
+	Kit.button(chrome, "✕", "ghost", close, { Size = UDim2.fromOffset(52, 48), LayoutOrder = 4 })
+	-- Faint corner button brings the UI back after "Hide UI".
+	local show = Kit.button(ov, "👁", nil, function()
+		clean = false
+		place()
+	end, { Size = UDim2.fromOffset(44, 44), AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -6, 1, -6), BackgroundTransparency = 0.85, TextTransparency = 0.6, ZIndex = 3 })
+	show.Name = "ShowUI"
+
+	app.fx.stage = ov
+	place()
+	play()
+end
+
+return Replay
+]]></ProtectedString></Properties></Item></Item></Item></Item></Item></roblox>

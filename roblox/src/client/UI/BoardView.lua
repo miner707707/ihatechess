@@ -227,6 +227,9 @@ function BoardView:setPosition(fen, last, animate)
 	for sq, l in pairs(self.labels) do
 		if want[sq] == l.code then
 			keep[sq] = l
+			if not animate then
+				l.gui.Rotation = 0 -- undo a checkmate topple
+			end
 		else
 			table.insert(strays, { sq = sq, l = l })
 		end
