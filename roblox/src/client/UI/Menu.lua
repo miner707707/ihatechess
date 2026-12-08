@@ -454,10 +454,14 @@ function Menu:page_settings(col)
 end
 
 -- Queue screen ------------------------------------------------------------------------------
--- p: { searching = bool, mode =, tc = }
+-- p: { searching = bool, mode =, tc = }  (or { state = "searching" | "idle" })
 function Menu:queue(p)
 	local app = self.app
-	if p.searching == false then
+	local searching = p.searching
+	if searching == nil then
+		searching = p.state == nil or p.state == "searching"
+	end
+	if not searching then
 		if self.q then
 			self.q:Destroy()
 			self.q = nil
