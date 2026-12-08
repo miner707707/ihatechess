@@ -115,6 +115,7 @@ Config.Progression = {
 	xpDraw = 15,
 	xpLoss = 10,
 	xpPuzzle = 8,
+	rushPaidPerDay = 60, -- rush solves that pay xp/stats per day; rush answers are public, so cap bot farming
 	xpBrilliant = 10,
 	xpPerLevel = 150,
 	coinsWin = 10,
@@ -157,6 +158,7 @@ Config.Match = {
 	abortIfNoFirstMoveSeconds = 30,
 	rematchWindowSeconds = 20,
 	drawOfferCooldownMoves = 3,
+	minRewardPly = 6, -- games shorter than this (resign/draw/disconnect) pay no Elo, XP or coins: stops alt-account farming
 }
 
 Config.Data = {

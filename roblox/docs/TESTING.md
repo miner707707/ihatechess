@@ -2,9 +2,10 @@
 
 ## In Roblox Studio (the real test)
 1. Open the place (`iHateChess.rbxlx`, or sync with Rojo; see SETUP.md).
-2. Press **Play**. In Studio the runner `ServerScriptService.Tests.Runner` runs every `*.spec`
+2. To run the tests: select **ServerScriptService**, add the attribute `RunTests` (boolean,
+   ticked), then press **Play**. The runner `ServerScriptService.Tests.Runner` runs every `*.spec`
    module and prints `PASS name` / `FAIL name: reason` and a total in the **Output** window.
-   In a live server the tests only run when ServerScriptService has the attribute `RunTests = true`.
+   Without the attribute the tests do not run, so normal play is not slowed down.
 3. Two-player check: **Test → Clients and Servers → 2 Players → Start**. Queue Casual on both, play
    a game to checkmate, try resign / draw offer / rematch, and play one game against the AI.
 

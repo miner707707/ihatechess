@@ -41,7 +41,7 @@ end
 local sq = int(0, 63)
 local tc = oneOf(tcs)
 local id = str
-local userId = int(1, 2 ^ 53)
+local userId = int(-2 ^ 53, 2 ^ 53) -- Studio test players are -1, -2...; GetPlayerByUserId rejects unknown ids
 
 -- kind -> { field = validator }. Unknown kinds and unknown fields are dropped.
 local SCHEMA = {

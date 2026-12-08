@@ -10,9 +10,15 @@ local START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 local KIWIPETE = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq -"
 local POS3 = "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - -"
 
+-- Studio kills scripts that run ~10s without yielding; perft runs ~200k nodes.
+local yieldCount = 0
 local function perft(pos, depth)
 	local moves = pos:legalMoves()
 	if depth == 1 then
+		yieldCount = yieldCount + 1
+		if task and yieldCount % 2000 == 0 then
+			task.wait()
+		end
 		return #moves
 	end
 	local n = 0

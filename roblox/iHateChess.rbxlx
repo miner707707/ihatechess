@@ -1,4 +1,4 @@
-<roblox version="4"><Item class="ReplicatedStorage" referent="RBX00000008"><Properties><string name="Name">ReplicatedStorage</string></Properties><Item class="Folder" referent="RBX00000007"><Properties><string name="Name">Shared</string></Properties><Item class="ModuleScript" referent="RBX00000001"><Properties><string name="Name">Assets</string><ProtectedString name="Source"><![CDATA[-- Roblox asset ids. Empty string = not uploaded yet; code falls back (glyph pieces, no sound).
+<roblox version="4"><Item class="ReplicatedStorage" referent="RBX00000009"><Properties><string name="Name">ReplicatedStorage</string></Properties><Item class="Folder" referent="RBX00000008"><Properties><string name="Name">Shared</string></Properties><Item class="ModuleScript" referent="RBX00000001"><Properties><string name="Name">Assets</string><ProtectedString name="Source"><![CDATA[-- Roblox asset ids. Empty string = not uploaded yet; code falls back (glyph pieces, no sound).
 -- Upload the files in roblox/assets/ (see docs/SETUP.md) and paste "rbxassetid://<id>" here.
 return {
 	Pieces = { -- assets/pieces/<set>/wK.png (papercut: CC BY 4.0, credit in game; cburnett: GPL-2.0+)
@@ -11,7 +11,323 @@ return {
 	},
 	Images = { logo = "" }, -- assets/logo.png
 }
-]]></ProtectedString></Properties></Item><Item class="Folder" referent="RBX00000004"><Properties><string name="Name">Chess</string></Properties><Item class="ModuleScript" referent="RBX00000002"><Properties><string name="Name">Board</string><ProtectedString name="Source"><![CDATA[-- Chess rules: mailbox 0..63 (a1 = 0, h1 = 7, a8 = 56), pieces are strings "wP".."bK".
+]]></ProtectedString></Properties></Item><Item class="Folder" referent="RBX00000005"><Properties><string name="Name">Chess</string></Properties><Item class="ModuleScript" referent="RBX00000002"><Properties><string name="Name">Analysis</string><ProtectedString name="Source"><![CDATA[-- Move grades and tactic events. Grading ports the desktop app's rules
+-- (src/chessvision/analysis/move_classifier.py, expected-points mode); every event is a
+-- checked fact about the position, never a guess.
+local Config = require(script and script.Parent.Parent.Config or "Config")
+local Board = require(script and script.Parent.Board or "Board")
+local Search = require(script and script.Parent.Search or "Search")
+
+local Analysis = {}
+
+local A = Config.Analysis
+local MATE = Config.Engine.mateScore
+local VAL = Config.PieceValue
+local TYPE, COLOR, OPP = Board.TYPE, Board.COLOR, Board.OPP
+local PROMO_VAL = { q = VAL.Q, r = VAL.R, b = VAL.B, n = VAL.N }
+local CLAMP = 1000 -- Lichess clamps cp to +-1000 before win%; desktop caps CPL at the same 1000
+
+local function clamp(cp)
+	return math.max(-CLAMP, math.min(CLAMP, cp))
+end
+
+local function winPct(cp)
+	return 50 + 50 * (2 / (1 + math.exp(-A.winProbK * clamp(cp))) - 1)
+end
+
+local function same(a, b)
+	return a ~= nil and b ~= nil and a.from == b.from and a.to == b.to and a.promo == b.promo
+end
+
+-- Best the side to move can gain by capturing on sq (>= 0): least valuable legal attacker first.
+local function swap(pos, sq)
+	local target = pos:at(sq)
+	if not target then
+		return 0
+	end
+	local best
+	local moves = pos:legalMoves()
+	for i = 1, #moves do
+		local m = moves[i]
+		if m.to == sq and (not best or VAL[TYPE[m.piece]] < VAL[TYPE[best.piece]]) then
+			best = m
+		end
+	end
+	if not best then
+		return 0
+	end
+	pos:make(best)
+	local gain = VAL[TYPE[target]] - swap(pos, sq)
+	pos:unmake()
+	return math.max(0, gain)
+end
+
+-- Static exchange: net material the mover wins on the destination (negative = gives it up).
+local function see(pos, m)
+	local gained = (m.captured and VAL[TYPE[m.captured]] or 0) + (m.promo and PROMO_VAL[m.promo] - VAL.P or 0)
+	pos:make(m)
+	local back = swap(pos, m.to)
+	pos:unmake()
+	return gained - back
+end
+
+-- swap() for a side that is not to move: a null move (turn flipped, no en passant) on a copy.
+local function swapFor(pos, sq, color)
+	if pos.turn == color then
+		return swap(pos, sq)
+	end
+	local q = pos:clone()
+	q.turn, q.ep = color, nil
+	return swap(q, sq)
+end
+
+local function mateInOne(pos)
+	local moves = pos:legalMoves()
+	for i = 1, #moves do
+		pos:make(moves[i])
+		local mate = pos:inCheck() and #pos:legalMoves() == 0
+		pos:unmake()
+		if mate then
+			return true
+		end
+	end
+	return false
+end
+
+-- A legal capture of the enemy queen that wins material by static exchange.
+local function freeQueen(pos)
+	local moves = pos:legalMoves()
+	for i = 1, #moves do
+		local m = moves[i]
+		if m.captured and TYPE[m.captured] == "Q" and see(pos, m) > 0 then
+			return true
+		end
+	end
+	return false
+end
+
+-- After the move: enemy pieces (not pawns) attacked by the piece on sq that are the king,
+-- worth more than the attacker, or undefended.
+local function forkTargets(pos, sq)
+	local p = pos:at(sq)
+	local enemy = pos.turn
+	local mine = VAL[TYPE[p]]
+	local out = {}
+	local att = pos:attacksFrom(sq)
+	for i = 1, #att do
+		local t = att[i]
+		local x = pos:at(t)
+		if x and COLOR[x] == enemy and TYPE[x] ~= "P" then
+			if TYPE[x] == "K" or VAL[TYPE[x]] > mine or not pos:attacked(t, enemy) then
+				out[#out + 1] = t
+			end
+		end
+	end
+	return out
+end
+
+local function queens(pos, color)
+	local out, q = {}, Board.PIECE[color].Q
+	for sq = 0, 63 do
+		if pos:at(sq) == q then
+			out[#out + 1] = sq
+		end
+	end
+	return out
+end
+
+local function gradeByLoss(isTop, epLoss)
+	if isTop or epLoss <= 0 then
+		return "Best"
+	elseif epLoss <= A.excellent then
+		return "Excellent"
+	elseif epLoss <= A.good then
+		return "Good"
+	elseif epLoss <= A.inaccuracy then
+		return "Inaccuracy"
+	elseif epLoss <= A.mistake then
+		return "Mistake"
+	end
+	return "Blunder"
+end
+
+local function findMove(pos, move)
+	local m = move and pos:find(move.from, move.to, move.promo)
+	if not m then
+		error("Analysis: illegal move")
+	end
+	return m
+end
+
+-- Analysis.review(posBefore, move, {depth, maxNodes, yield, inBook}) -> see docs/CONTRACT.md.
+-- ponytail: no opening book on Roblox; "Book" only when the caller passes opts.inBook.
+function Analysis.review(posBefore, move, opts)
+	opts = opts or {}
+	local depth = opts.depth or Config.Engine.reviewDepth
+	local sopts = { depth = depth, maxNodes = opts.maxNodes or Config.Engine.reviewMaxNodes, yield = opts.yield }
+	local pos = posBefore:clone()
+	local m = findMove(pos, move)
+	local mover = pos.turn
+	local enemy = OPP[mover]
+	local legalCount = #pos:legalMoves()
+
+	-- Facts before the move.
+	local best, evalBefore = Search.best(pos, sopts)
+	local isTop = same(best, m)
+	local hadMateInOne = mateInOne(pos)
+	local hadFreeQueen = freeQueen(pos)
+	local seeGain = see(pos, m)
+	local given = math.max(0, -seeGain)
+	local offered = (TYPE[m.piece] ~= "P" and seeGain < 0) and VAL[TYPE[m.piece]] or 0
+
+	-- Facts after the move.
+	pos:play(m)
+	local status = pos:status()
+	local gaveCheck = pos:inCheck()
+	local evalAfter
+	if status == "checkmate" then
+		evalAfter = MATE - 1
+	elseif status ~= "ongoing" then
+		evalAfter = 0
+	elseif isTop then
+		evalAfter = evalBefore
+	else
+		evalAfter = -Search.score(pos, depth - 1, { maxNodes = sopts.maxNodes, yield = sopts.yield, ply = 1 })
+	end
+	local forked = forkTargets(pos, m.to)
+	local hanging = {} -- mover's queens the opponent can now win by exchange
+	for _, sq in ipairs(queens(pos, mover)) do
+		if swap(pos, sq) > 0 then
+			hanging[#hanging + 1] = sq
+		end
+	end
+	local scared = {} -- enemy queens the mover now threatens to win
+	for _, sq in ipairs(queens(pos, enemy)) do
+		if pos:attacked(sq, mover) and swapFor(pos, sq, mover) > 0 then
+			scared[#scared + 1] = sq
+		end
+	end
+	local matedKing = status == "checkmate" and pos.kings[enemy] or nil
+	pos:undo()
+
+	-- Grade (mover's point of view), rules in the desktop order.
+	local cpl = math.min(CLAMP, math.max(0, evalBefore - evalAfter))
+	local epLoss = math.max(0, winPct(evalBefore) - winPct(evalAfter)) / 100
+	local decided = (evalBefore >= A.decided and evalAfter >= A.decided) or (evalBefore <= -A.decided and evalAfter <= -A.decided)
+	local hadMate, stillMate = evalBefore >= MATE / 2, evalAfter >= MATE / 2
+	local oppMateBefore, oppMateAfter = evalBefore <= -MATE / 2, evalAfter <= -MATE / 2
+	local label
+	if legalCount == 1 then
+		label = "Forced"
+	elseif (oppMateAfter and not oppMateBefore) or (hadMate and not stillMate) then
+		label = "Blunder"
+	else
+		local nearBest = isTop or epLoss <= A.excellent
+		local realSac = (offered >= 3 * VAL.P and given >= VAL.P)
+			or (given >= A.brilliantMinSacrifice and (TYPE[m.piece] ~= "P" or given >= 3 * VAL.P))
+		if nearBest and realSac and evalAfter >= A.brilliantMinEval and evalBefore < A.decided then
+			label = "Brilliant"
+		elseif isTop and not decided then
+			local _, second = Search.best(pos, { depth = depth, maxNodes = sopts.maxNodes, yield = sopts.yield, exclude = m })
+			if second and evalBefore - second >= A.greatGap then
+				label = "Great"
+			end
+		end
+		if not label and opts.inBook then
+			label = "Book"
+		end
+		if not label then
+			label = gradeByLoss(isTop, epLoss)
+			if decided and label ~= "Best" and label ~= "Excellent" then
+				label = "Good" -- decided positions: no penalties from loss alone
+			end
+		end
+	end
+
+	-- Events and emoji, each a checked fact.
+	local events, threats = {}, {}
+	local function ev(id)
+		events[#events + 1] = id
+	end
+	if status == "checkmate" then
+		ev("CHECKMATE")
+	elseif gaveCheck then
+		ev("KING_ATTACK")
+	end
+	if label == "Brilliant" then
+		ev("BRILLIANT")
+	end
+	if #hanging > 0 and (label == "Best" or label == "Great" or label == "Brilliant") then
+		ev("QUEEN_SAC")
+	end
+	if #forked >= 3 then
+		ev("TRIPLE_FORK")
+	elseif #forked == 2 then
+		ev("DOUBLE_FORK")
+	end
+	if (hadMateInOne and status ~= "checkmate") or (hadMate and not stillMate) then
+		ev("MISSED_MATE")
+	end
+	if label == "Blunder" and (hadMateInOne or hadFreeQueen) then
+		ev("ONE_JOB")
+	end
+	if label == "Blunder" then
+		ev("BLUNDER")
+	end
+	if clamp(evalBefore) - clamp(evalAfter) >= A.cookedSwing then
+		ev("COOKED")
+	end
+
+	if #forked >= 2 then
+		for _, sq in ipairs(forked) do
+			threats[sq] = "sweat"
+		end
+	end
+	for _, sq in ipairs(scared) do
+		threats[sq] = "scared"
+	end
+	if label == "Blunder" then
+		for _, sq in ipairs(hanging) do
+			threats[sq] = "cry"
+		end
+	end
+	if label == "Brilliant" then
+		threats[m.to] = "cold"
+	end
+	if matedKing then
+		threats[matedKing] = "dead"
+	end
+
+	return {
+		label = label,
+		cpl = cpl,
+		bestUci = best and pos:uci(best) or "",
+		evalBefore = evalBefore,
+		evalAfter = evalAfter,
+		events = events,
+		threats = threats,
+	}
+end
+
+-- Rule facts only (no engine), safe to show live in ranked games.
+function Analysis.publicEvents(posBefore, move)
+	local pos = posBefore:clone()
+	local m = findMove(pos, move)
+	pos:make(m)
+	local events, threats = {}, {}
+	if pos:inCheck() then
+		if #pos:legalMoves() == 0 then
+			events[1] = "CHECKMATE"
+			threats[pos.kings[pos.turn]] = "dead"
+		else
+			events[1] = "KING_ATTACK"
+		end
+	end
+	return { events = events, threats = threats, captured = m.captured }
+end
+
+return Analysis
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000003"><Properties><string name="Name">Board</string><ProtectedString name="Source"><![CDATA[-- Chess rules: mailbox 0..63 (a1 = 0, h1 = 7, a8 = 56), pieces are strings "wP".."bK".
 -- Public API per docs/CONTRACT.md. pos:make/unmake are the fast path used by Search
 -- (no repetition bookkeeping); pos:play/undo wrap them for real games.
 local Board = {}
@@ -645,7 +961,7 @@ end
 
 Board.PIECE, Board.TYPE, Board.COLOR, Board.OPP = PIECE, TYPE, COLOR, OPP
 return Board
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000003"><Properties><string name="Name">Search</string><ProtectedString name="Source"><![CDATA[-- Alpha-beta search: negamax + quiescence, MVV-LVA ordering, material + piece-square eval.
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000004"><Properties><string name="Name">Search</string><ProtectedString name="Source"><![CDATA[-- Alpha-beta search: negamax + quiescence, MVV-LVA ordering, material + piece-square eval.
 -- Scores are centipawns from the side to move; mate = +-(Config.Engine.mateScore - plies).
 local Config = require(script and script.Parent.Parent.Config or "Config")
 local Board = require(script and script.Parent.Board or "Board")
@@ -992,7 +1308,7 @@ end
 
 Search.evaluate = evaluate
 return Search
-]]></ProtectedString></Properties></Item></Item><Item class="ModuleScript" referent="RBX00000005"><Properties><string name="Name">Config</string><ProtectedString name="Source"><![CDATA[-- All tunables for iHateChess on Roblox. Code reads numbers from here, never literals.
+]]></ProtectedString></Properties></Item></Item><Item class="ModuleScript" referent="RBX00000006"><Properties><string name="Name">Config</string><ProtectedString name="Source"><![CDATA[-- All tunables for iHateChess on Roblox. Code reads numbers from here, never literals.
 local Config = {}
 
 Config.Version = "0.1.0"
@@ -1109,6 +1425,7 @@ Config.Progression = {
 	xpDraw = 15,
 	xpLoss = 10,
 	xpPuzzle = 8,
+	rushPaidPerDay = 60, -- rush solves that pay xp/stats per day; rush answers are public, so cap bot farming
 	xpBrilliant = 10,
 	xpPerLevel = 150,
 	coinsWin = 10,
@@ -1151,6 +1468,7 @@ Config.Match = {
 	abortIfNoFirstMoveSeconds = 30,
 	rematchWindowSeconds = 20,
 	drawOfferCooldownMoves = 3,
+	minRewardPly = 6, -- games shorter than this (resign/draw/disconnect) pay no Elo, XP or coins: stops alt-account farming
 }
 
 Config.Data = {
@@ -1179,7 +1497,7 @@ Config.UI = {
 Config.DefaultSettings = { banners = true, emoji = true, shake = true, sounds = true, zoom = true, competitive = false }
 
 return Config
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000006"><Properties><string name="Name">Elo</string><ProtectedString name="Source"><![CDATA[-- Rating maths: expected score, Elo update with floor, rank lookup, matchmaking window.
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000007"><Properties><string name="Name">Elo</string><ProtectedString name="Source"><![CDATA[-- Rating maths: expected score, Elo update with floor, rank lookup, matchmaking window.
 local Config = require(script and script.Parent.Config or "Config")
 
 local R = Config.Rating
@@ -1216,7 +1534,1700 @@ function Elo.window(seconds)
 end
 
 return Elo
-]]></ProtectedString></Properties></Item></Item></Item><Item class="ServerScriptService" referent="RBX00000011"><Properties><string name="Name">ServerScriptService</string></Properties><Item class="Folder" referent="RBX0000000C"><Properties><string name="Name">Server</string></Properties><Item class="ModuleScript" referent="RBX00000009"><Properties><string name="Name">Progression</string><ProtectedString name="Source"><![CDATA[-- Profile maths: default profile, XP/levels, streaks, coins, titles, daily challenges, seasons,
+]]></ProtectedString></Properties></Item></Item></Item><Item class="ServerScriptService" referent="RBX0000001D"><Properties><string name="Name">ServerScriptService</string></Properties><Item class="Folder" referent="RBX00000016"><Properties><string name="Name">Server</string></Properties><Item class="ModuleScript" referent="RBX0000000A"><Properties><string name="Name">DataService</string><ProtectedString name="Source"><![CDATA[-- Player profiles in DataStoreService: UpdateAsync only, retries with backoff, session lock
+-- (jobId + time) so two servers never overwrite each other, autosave, BindToClose.
+local Players = game:GetService("Players")
+local DataStoreService = game:GetService("DataStoreService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Config = require(ReplicatedStorage.Shared.Config)
+local Progression = require(script.Parent.Progression)
+
+local D = Config.Data
+-- A lock not refreshed for this long belongs to a dead server. Autosave refreshes it.
+local LOCK_STALE = D.autosaveSeconds * 3 -- ponytail: derived, add Config.Data.lockStaleSeconds if tuning is needed
+
+local DataService = {}
+local profiles = {} -- [userId] = profile (live sessions on this server)
+local noSave = {} -- [userId] = true when the store failed on load: never write a blank profile over real data
+local store
+
+local function key(userId)
+	return "u_" .. userId
+end
+
+-- Calls fn with retries and exponential backoff. Returns ok, result.
+local function retry(fn)
+	local ok, res
+	for attempt = 1, D.retries do
+		ok, res = pcall(fn)
+		if ok then
+			return true, res
+		end
+		warn("[Data] attempt " .. attempt .. ": " .. tostring(res))
+		task.wait(2 ^ attempt)
+	end
+	return false, res
+end
+
+local function lockedByOther(data, now)
+	return data and data.lock and data.lock.jobId ~= game.JobId and now - (data.lock.time or 0) < LOCK_STALE
+end
+
+-- Loads and locks the profile. Returns profile, or nil if the player must be kicked (held elsewhere).
+function DataService.load(player)
+	local userId = player.UserId
+	local profile, held = nil, false
+	for attempt = 1, store and D.retries + 1 or 0 do
+		held = false
+		local ok, err = pcall(function()
+			store:UpdateAsync(key(userId), function(data)
+				local now = os.time()
+				held = lockedByOther(data, now) and true or false
+				if held then
+					return nil -- cancel: another live server owns this session
+				end
+				data = Progression.reconcile(data or Progression.newProfile())
+				data.lock = { jobId = game.JobId, time = now }
+				profile = data
+				return data
+			end)
+		end)
+		if ok and not held then
+			break
+		end
+		if not ok then
+			warn("[Data] load " .. userId .. ": " .. tostring(err))
+			if game:GetService("RunService"):IsStudio() then
+				break -- Studio without API access: use a temporary profile now, not after ~14s of retries
+			end
+		end
+		profile = nil
+		if attempt <= D.retries then
+			task.wait(2 ^ attempt)
+		end
+	end
+	if held then
+		return nil
+	end
+	if not profile then
+		-- Store down (or Studio without API access): play on a temporary profile, never save it.
+		noSave[userId] = true
+		profile = Progression.newProfile()
+	end
+	if player.Parent ~= Players then
+		return nil -- left while loading; the lock expires on its own
+	end
+	Progression.rollover(profile, os.time())
+	profiles[userId] = profile
+	return profile
+end
+
+function DataService.get(player)
+	return player and profiles[player.UserId]
+end
+
+function DataService.getById(userId)
+	return profiles[userId]
+end
+
+function DataService.isTemporary(player)
+	return noSave[player.UserId] == true
+end
+
+-- Writes the live profile. release=true drops the session lock (player leaving).
+function DataService.save(userId, release)
+	local profile = profiles[userId]
+	if not profile or noSave[userId] or not store then
+		return true
+	end
+	local ok = retry(function()
+		store:UpdateAsync(key(userId), function(data)
+			if lockedByOther(data, os.time()) then
+				return nil -- someone else took over the session; do not clobber it
+			end
+			profile.lock = (not release) and { jobId = game.JobId, time = os.time() } or nil
+			return profile
+		end)
+	end)
+	return ok
+end
+
+function DataService.release(player)
+	local userId = player.UserId
+	local p = profiles[userId]
+	DataService.save(userId, true)
+	if profiles[userId] == p then -- they may have rejoined while the save yielded
+		profiles[userId] = nil
+		noSave[userId] = nil
+	end
+end
+
+-- Change a profile whether or not the player is on this server (e.g. a ranked leaver's loss).
+-- fn(profile) mutates in place. Offline edits are skipped if another live server holds the session.
+-- ponytail: that skip can drop a result for someone who rejoined elsewhere within seconds;
+-- add a pending-adjustments list in the profile if that ever matters.
+function DataService.update(userId, fn)
+	local live = profiles[userId]
+	if live then
+		fn(live)
+		return true, live
+	end
+	if not store then
+		return false, nil
+	end
+	local result
+	local ok = retry(function()
+		store:UpdateAsync(key(userId), function(data)
+			if not data or lockedByOther(data, os.time()) then
+				return nil
+			end
+			data = Progression.reconcile(data)
+			fn(data)
+			result = data
+			return data
+		end)
+	end)
+	return ok and result ~= nil, result
+end
+
+function DataService.init()
+	local ok, s = pcall(DataStoreService.GetDataStore, DataStoreService, D.storeName)
+	store = ok and s or nil -- nil in Studio without API access: everyone plays on temporary profiles
+	task.spawn(function()
+		while true do
+			task.wait(D.autosaveSeconds)
+			for userId in pairs(profiles) do
+				task.spawn(DataService.save, userId, false)
+			end
+		end
+	end)
+	game:BindToClose(function()
+		local pending = 0
+		for userId in pairs(profiles) do
+			pending = pending + 1
+			task.spawn(function()
+				DataService.save(userId, true)
+				pending = pending - 1
+			end)
+		end
+		while pending > 0 do
+			task.wait(0.1)
+		end
+	end)
+end
+
+return DataService
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX0000000B"><Properties><string name="Name">Leaderboard</string><ProtectedString name="Source"><![CDATA[-- Global rating leaderboard (OrderedDataStore) with a cached top list, plus leaderstats.
+local Players = game:GetService("Players")
+local DataStoreService = game:GetService("DataStoreService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Config = require(ReplicatedStorage.Shared.Config)
+local Elo = require(ReplicatedStorage.Shared.Elo)
+
+local TOP_N = 50
+local REFRESH_SECONDS = 60 -- ponytail: both could move to Config.Data if they need tuning
+
+local Leaderboard = {}
+Leaderboard.onRefresh = nil -- function(rows) called after each refresh (lobby board)
+local store
+local top = {} -- { {userId, name, rating, rank} }
+local names = {} -- [userId] = name cache
+
+local function nameOf(userId)
+	if not names[userId] then
+		local p = Players:GetPlayerByUserId(userId)
+		local ok, n = pcall(function()
+			return p and p.Name or Players:GetNameFromUserIdAsync(userId)
+		end)
+		names[userId] = ok and n or ("Player" .. userId)
+	end
+	return names[userId]
+end
+
+function Leaderboard.update(userId, rating)
+	if not store then
+		return
+	end
+	task.spawn(function()
+		local ok, err = pcall(function()
+			store:SetAsync(tostring(userId), math.floor(rating))
+		end)
+		if not ok then
+			warn("[Leaderboard] " .. tostring(err))
+		end
+	end)
+end
+
+function Leaderboard.top()
+	return top
+end
+
+-- leaderstats (Rating, Rank) and nametag attributes (Rating, Rank, Title).
+function Leaderboard.show(player, rating, titleName)
+	local stats = player:FindFirstChild("leaderstats")
+	if not stats then
+		stats = Instance.new("Folder")
+		stats.Name = "leaderstats"
+		local r = Instance.new("IntValue")
+		r.Name = "Rating"
+		r.Parent = stats
+		local k = Instance.new("StringValue")
+		k.Name = "Rank"
+		k.Parent = stats
+		stats.Parent = player
+	end
+	local rank = Elo.rank(rating).name
+	stats.Rating.Value = rating
+	stats.Rank.Value = rank
+	player:SetAttribute("Rating", rating)
+	player:SetAttribute("Rank", rank)
+	player:SetAttribute("Title", titleName or "")
+end
+
+local function refresh()
+	local ok, err = pcall(function()
+		local page = store:GetSortedAsync(false, TOP_N):GetCurrentPage()
+		local rows = {}
+		for _, e in ipairs(page) do
+			local userId = tonumber(e.key)
+			if userId then
+				rows[#rows + 1] = { userId = userId, name = nameOf(userId), rating = e.value, rank = Elo.rank(e.value).name }
+			end
+		end
+		top = rows
+	end)
+	if not ok then
+		warn("[Leaderboard] refresh: " .. tostring(err))
+	end
+	if Leaderboard.onRefresh then
+		pcall(Leaderboard.onRefresh, top)
+	end
+end
+
+function Leaderboard.init()
+	local ok, s = pcall(DataStoreService.GetOrderedDataStore, DataStoreService, Config.Data.leaderboardStore)
+	if not ok then
+		warn("[Leaderboard] no store: " .. tostring(s))
+		return
+	end
+	store = s
+	task.spawn(function()
+		while true do
+			refresh()
+			task.wait(REFRESH_SECONDS)
+		end
+	end)
+end
+
+return Leaderboard
+]]></ProtectedString></Properties></Item><Item class="Script" referent="RBX0000000C"><Properties><string name="Name">Main</string><ProtectedString name="Source"><![CDATA[-- Server entry: wires remotes, profiles, matches, matchmaking, puzzles, shop, leaderboard, lobby.
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
+
+local Server = script.Parent
+local Net = require(Server.Net)
+local DataService = require(Server.DataService)
+local Leaderboard = require(Server.Leaderboard)
+local Progression = require(Server.Progression)
+local MatchService = require(Server.MatchService)
+local Matchmaking = require(Server.Matchmaking)
+local Puzzles = require(Server.Puzzles)
+local Shop = require(Server.Shop)
+
+Net.init()
+DataService.init()
+Leaderboard.init()
+
+-- Profile as the client sees it (no lock, receipts or PGNs).
+local function view(player, p)
+	local stats = {}
+	for k, v in pairs(p.stats) do
+		stats[k] = v
+	end
+	for _, k in ipairs({ "games", "wins", "losses", "draws", "streak", "bestStreak" }) do
+		stats[k] = p[k]
+	end
+	local history = {}
+	for i, h in ipairs(p.history) do
+		history[i] = { opponent = h.opponent, result = h.result, delta = h.delta, mode = h.mode, time = h.time }
+	end
+	local challenges = {}
+	for i, c in ipairs(p.daily.challenges) do
+		local def = Progression.challengeDef(c.id)
+		if def then
+			challenges[i] = { id = c.id, text = def.text, goal = def.goal, coins = def.coins, progress = c.progress, done = c.done }
+		end
+	end
+	return {
+		name = player.DisplayName, rating = p.rating, coins = p.coins, level = p.level, xp = p.xp,
+		xpPerLevel = Config.Progression.xpPerLevel, title = p.title, titles = p.titles, owned = p.owned,
+		equipped = p.equipped, settings = p.settings, stats = stats, history = history,
+		daily = { puzzleDone = p.daily.puzzleDone, challenges = challenges }, season = p.season, seasonXp = p.seasonXp,
+	}
+end
+
+local function refresh(player)
+	local p = DataService.get(player)
+	if p then
+		Leaderboard.show(player, p.rating, Progression.titleName(p.title))
+		Net.send(player, "profile", view(player, p))
+	end
+end
+
+-- out = {titles, challenges, levelUp} from Progression (or nil): toasts, then fresh profile.
+local function onProfile(player, out)
+	refresh(player)
+	if not out then
+		return
+	end
+	for _, t in ipairs(out.titles or {}) do
+		Net.toast(player, "Title unlocked: " .. t.name)
+	end
+	for _, c in ipairs(out.challenges or {}) do
+		Net.toast(player, "Daily challenge done: " .. c.text .. " (+" .. c.coins .. " coins)")
+	end
+	if out.levelUp then
+		local p = DataService.get(player)
+		Net.toast(player, "Level up! Level " .. (p and p.level or "?"))
+	end
+end
+
+MatchService.init({
+	Net = Net, DataService = DataService, Leaderboard = Leaderboard, onProfile = onProfile,
+	onMatchStart = function(player)
+		Matchmaking.leave(player)
+		Puzzles.stop(player)
+	end,
+})
+Matchmaking.init({ Net = Net, DataService = DataService, MatchService = MatchService })
+Puzzles.init({ Net = Net, DataService = DataService, onProfile = onProfile })
+Shop.initReceipts({ DataService = DataService, onGranted = refresh })
+
+-- Actions -----------------------------------------------------------------------------------
+-- Every action waits for the profile to load (no playing at a fake 800 rating meanwhile).
+local rawOn = Net.on
+Net.on = function(kind, fn)
+	rawOn(kind, function(player, p)
+		if DataService.get(player) then
+			return fn(player, p)
+		end
+	end)
+end
+Net.on("queue", Matchmaking.join)
+Net.on("cancelQueue", Matchmaking.leave)
+Net.on("move", MatchService.onMove)
+Net.on("resign", MatchService.onResign)
+Net.on("offerDraw", MatchService.onOfferDraw)
+Net.on("answerDraw", MatchService.onAnswerDraw)
+Net.on("rematch", MatchService.onRematch)
+Net.on("spectate", MatchService.onSpectate)
+Net.on("leaveMatch", MatchService.onLeave)
+Net.on("react", MatchService.onReact)
+Net.on("playAI", MatchService.onPlayAI)
+Net.on("challenge", MatchService.onChallenge)
+Net.on("answerChallenge", MatchService.onAnswerChallenge)
+
+Net.on("puzzleStart", function(player, p)
+	if MatchService.isBusy(player.UserId) then
+		Net.toast(player, "Finish your game first.")
+		return
+	end
+	Puzzles.start(player, p.kind)
+end)
+Net.on("puzzleMove", Puzzles.move)
+
+Net.on("settings", function(player, p)
+	local profile = DataService.get(player)
+	if profile then
+		for k, v in pairs(p) do -- Net kept only Config.DefaultSettings keys with boolean values
+			profile.settings[k] = v
+		end
+	end
+end)
+
+local function shopAction(fn)
+	return function(player, p)
+		local profile = DataService.get(player)
+		if not profile then
+			return
+		end
+		local _, msg = fn(profile, p.itemId)
+		Net.toast(player, msg)
+		refresh(player)
+	end
+end
+Net.on("equip", shopAction(Shop.equip))
+Net.on("buy", shopAction(Shop.buy))
+
+-- Queries -------------------------------------------------------------------------------------
+Net.onQuery("profile", function(player)
+	local p = DataService.get(player)
+	return p and view(player, p) or nil
+end)
+Net.onQuery("leaderboard", function()
+	local rows = {}
+	for i, r in ipairs(Leaderboard.top()) do
+		rows[i] = { name = r.name, rating = r.rating, userId = r.userId, rank = r.rank }
+	end
+	return rows
+end)
+Net.onQuery("matches", function()
+	return MatchService.list()
+end)
+Net.onQuery("shop", function(player)
+	local p = DataService.get(player)
+	return p and { coins = p.coins, owned = p.owned, equipped = p.equipped } or nil
+end)
+
+-- Lobby ---------------------------------------------------------------------------------------
+local okLobby, Lobby = pcall(require, Server.World.Lobby)
+if okLobby then
+	Lobby.onTableFilled = function(white, black)
+		if not MatchService.create({ mode = "casual", tc = Config.DefaultTimeControl, white = white, black = black }) then
+			Net.toast(white, "Game could not start. Finish your other game, then sit again.")
+			Net.toast(black, "Game could not start. Finish your other game, then sit again.")
+		end
+	end
+	Lobby.onPrompt = function(player, kind)
+		Net.send(player, "openMenu", { menu = kind })
+	end
+	Leaderboard.onRefresh = function(rows)
+		local top = {}
+		for i = 1, math.min(10, #rows) do
+			top[i] = { name = rows[i].name, rating = rows[i].rating, rank = rows[i].rank }
+		end
+		Lobby.setLeaderboard(top)
+	end
+	local okBuild, err = pcall(Lobby.build)
+	if not okBuild then
+		warn("[Main] lobby build: " .. tostring(err))
+	end
+else
+	warn("[Main] no lobby: " .. tostring(Lobby))
+end
+
+-- Players -------------------------------------------------------------------------------------
+local function onJoin(player)
+	local profile = DataService.load(player)
+	if not profile then
+		if player.Parent == Players then
+			player:Kick("Your profile is still open on another server. Please rejoin in a minute.")
+		end
+		return
+	end
+	if DataService.isTemporary(player) then
+		Net.toast(player, "Saving is unavailable right now: progress from this session won't be kept.")
+	else
+		Leaderboard.update(player.UserId, profile.rating)
+	end
+	refresh(player)
+	MatchService.playerAdded(player)
+	Matchmaking.playerJoined(player)
+end
+
+Players.PlayerAdded:Connect(onJoin)
+for _, p in ipairs(Players:GetPlayers()) do
+	task.spawn(onJoin, p)
+end
+
+Players.PlayerRemoving:Connect(function(player)
+	Matchmaking.playerRemoving(player)
+	Puzzles.stop(player)
+	MatchService.playerRemoving(player)
+	DataService.release(player)
+end)
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX0000000D"><Properties><string name="Name">MatchService</string><ProtectedString name="Source"><![CDATA[-- Server-authoritative matches: clocks, legality (Board:find), results, draws, disconnects,
+-- rematches, spectators, reactions, AI games, friend challenges, review + rewards at the end.
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Shared = ReplicatedStorage.Shared
+local Config = require(Shared.Config)
+local Elo = require(Shared.Elo)
+local Board = require(Shared.Chess.Board)
+local Search = require(Shared.Chess.Search)
+local Analysis = require(Shared.Chess.Analysis)
+local Progression = require(script.Parent.Progression)
+
+local M = Config.Match
+-- ponytail: these three could move to Config.Match if they need tuning
+local REACT_COOLDOWN = 1.5 -- seconds between reactions per player
+local CHALLENGE_TTL = 60 -- seconds a friend challenge stays answerable
+local TICK = 0.1 -- flag / abort / disconnect check interval
+
+local MatchService = {}
+local deps -- see MatchService.init
+local matches = {} -- [id] = match
+local byUser = {} -- [userId] = id of the player's latest match (playing or just ended)
+local watching = {} -- [userId] = id of the match a spectator watches
+local challenges = {} -- [targetUserId] = { [fromUserId] = {tc, at} }
+local reactAt = {} -- [userId] = os.clock() of last reaction
+local nextId = 0
+
+local OTHER = { w = "b", b = "w" }
+
+local function yield()
+	task.wait()
+end
+
+local function round1(x)
+	return math.max(0, math.floor(x * 10 + 0.5) / 10)
+end
+
+local function wire(threats)
+	local o = {}
+	for k, v in pairs(threats or {}) do
+		o[tostring(k)] = v -- string keys: sparse number keys do not survive remotes reliably
+	end
+	return o
+end
+
+local function sideOf(match, userId)
+	if match.side.w.userId == userId then
+		return "w"
+	elseif match.side.b.userId == userId then
+		return "b"
+	end
+	return nil
+end
+
+local function playerOf(side)
+	return side.userId and Players:GetPlayerByUserId(side.userId) or nil
+end
+
+local function activeMatch(userId)
+	local m = matches[byUser[userId]]
+	return m and m.status == "playing" and m or nil
+end
+
+function MatchService.isBusy(userId)
+	return activeMatch(userId) ~= nil
+end
+
+local function who(side)
+	return { name = side.name, rating = side.rating, userId = side.userId or 0, title = side.title or "" }
+end
+
+local function audience(match)
+	local list = {}
+	for _, c in ipairs({ "w", "b" }) do
+		local p = playerOf(match.side[c])
+		if p then
+			list[#list + 1] = p
+		end
+	end
+	for userId in pairs(match.spectators) do
+		local p = Players:GetPlayerByUserId(userId)
+		if p then
+			list[#list + 1] = p
+		end
+	end
+	return list
+end
+
+local function broadcast(match, kind, payload)
+	for _, p in ipairs(audience(match)) do
+		deps.Net.send(p, kind, payload)
+	end
+end
+
+-- The side to move's clock runs only after both sides made a first move, never during a live
+-- review pause (busy) and never for the bot.
+local function running(match)
+	return match.status == "playing" and match.ply >= 2 and not match.busy and not match.side[match.pos.turn].ai
+end
+
+local function clocksNow(match)
+	local c = { w = match.clocks.w, b = match.clocks.b }
+	if running(match) then
+		local t = match.pos.turn
+		c[t] = c[t] - (os.clock() - match.turnStart)
+	end
+	return { w = round1(c.w), b = round1(c.b) }
+end
+
+local function sendStart(match, player, color)
+	deps.Net.send(player, "matchStart", {
+		id = match.id, white = who(match.side.w), black = who(match.side.b), fen = match.pos:fen(),
+		tc = match.tc, color = color, ranked = match.ranked, mode = match.mode,
+		spectator = color == nil, clocks = clocksNow(match),
+	})
+	if color and match.drawOffer == OTHER[color] then
+		deps.Net.send(player, "drawOffer", { id = match.id, from = match.drawOffer })
+	end
+end
+
+local function pgnOf(match)
+	local function q(s)
+		return (string.gsub(tostring(s), '"', ""))
+	end
+	local out = { '[White "' .. q(match.side.w.name) .. '"]', '[Black "' .. q(match.side.b.name) .. '"]', '[Result "' .. match.result .. '"]', "" }
+	local moves = {}
+	for i, san in ipairs(match.sans) do
+		moves[#moves + 1] = (i % 2 == 1) and (((i + 1) / 2) .. ". " .. san) or san
+	end
+	moves[#moves + 1] = match.result
+	out[#out + 1] = table.concat(moves, " ")
+	return table.concat(out, "\n")
+end
+
+-- Can `color` still mate with what it has left? (FIDE-ish: lone king or king + one minor cannot.)
+-- ponytail: K+N vs K+Q helpmates count as "cannot"; same shortcut as most sites.
+local function cannotMate(pos, color)
+	local minors, other = 0, 0
+	for sq = 0, 63 do
+		local p = pos:at(sq)
+		if p and string.sub(p, 1, 1) == color then
+			local t = string.sub(p, 2, 2)
+			if t == "N" or t == "B" then
+				minors = minors + 1
+			elseif t ~= "K" then
+				other = other + 1
+			end
+		end
+	end
+	return other == 0 and minors <= 1
+end
+
+-- Review ----------------------------------------------------------------------------------
+local function reviewEntry(match, e)
+	local ok, r = pcall(Analysis.review, e.before, e.move, {
+		depth = Config.Engine.reviewDepth, maxNodes = Config.Engine.reviewMaxNodes, yield = yield,
+	})
+	if not ok then
+		warn("[Match] review failed: " .. tostring(r))
+		r = {}
+	end
+	local entry = {
+		ply = e.ply, color = e.color, san = e.san, uci = e.uci, promo = e.move.promo,
+		label = r.label, cpl = r.cpl, bestUci = r.bestUci, evalAfter = r.evalAfter,
+		events = r.events or {}, threats = wire(r.threats),
+	}
+	match.review[e.ply] = entry
+	return entry
+end
+
+-- Background reviews (ranked): one worker per match, in ply order.
+local function enqueue(match, e)
+	table.insert(match.queue, e)
+	if match.reviewing then
+		return
+	end
+	match.reviewing = true
+	task.spawn(function()
+		while #match.queue > 0 do
+			reviewEntry(match, table.remove(match.queue, 1))
+		end
+		match.reviewing = false
+	end)
+end
+
+-- End of game -------------------------------------------------------------------------------
+local function notify(userId, out)
+	local p = Players:GetPlayerByUserId(userId)
+	if p and deps.onProfile then
+		deps.onProfile(p, out)
+	end
+end
+
+local function settle(match)
+	local aborted = match.reason == "abort"
+	-- Too short to count: no Elo or rewards (anti-farming). Result is still shown.
+	local unrated = aborted or match.ply < Config.Match.minRewardPly
+	local ratings = {}
+	local scoreW = match.result == "1-0" and 1 or (match.result == "0-1" and 0 or 0.5)
+	local function outcome(c)
+		local s = c == "w" and scoreW or 1 - scoreW
+		return s == 1 and "win" or (s == 0 and "loss" or "draw")
+	end
+	if not unrated then
+		local w, b = match.side.w, match.side.b
+		if match.ranked then
+			local nw, dw = Elo.update(w.rating, b.rating, scoreW, w.games)
+			local nb, db = Elo.update(b.rating, w.rating, 1 - scoreW, b.games)
+			ratings.w = { old = w.rating, new = nw, delta = dw }
+			ratings.b = { old = b.rating, new = nb, delta = db }
+		end
+		local pgn = pgnOf(match)
+		for _, c in ipairs({ "w", "b" }) do
+			local s = match.side[c]
+			if s.userId then
+				local out
+				local ok, profile = deps.DataService.update(s.userId, function(p)
+					out = Progression.applyResult(p, {
+						result = outcome(c), ranked = match.ranked, ratingDelta = ratings[c] and ratings[c].delta,
+						opponent = match.side[OTHER[c]].name, pgn = pgn, mode = match.mode,
+					}, os.time())
+				end)
+				local pl = Players:GetPlayerByUserId(s.userId)
+				if ok and match.ranked and not (pl and deps.DataService.isTemporary(pl)) then
+					deps.Leaderboard.update(s.userId, profile.rating)
+				end
+				if out then
+					notify(s.userId, out)
+				end
+			end
+		end
+	end
+	-- Ranked reviews ran in the background; wait for the last ones.
+	while match.reviewing do
+		task.wait(0.2)
+	end
+	local review = {}
+	for i = 1, match.ply do
+		review[i] = match.review[i] or { ply = i, san = match.sans[i], events = {}, threats = {} }
+	end
+	broadcast(match, "matchEnd", { id = match.id, result = match.result, reason = match.reason, ratings = ratings, review = review })
+	if not unrated then
+		for _, c in ipairs({ "w", "b" }) do
+			local s = match.side[c]
+			if s.userId then
+				local out
+				deps.DataService.update(s.userId, function(p)
+					out = Progression.applyStats(p, Progression.gameStats(review, c, outcome(c)), os.time())
+				end)
+				if out then
+					notify(s.userId, out)
+				end
+			end
+		end
+	end
+	task.delay(M.rematchWindowSeconds, function()
+		matches[match.id] = nil
+		for _, c in ipairs({ "w", "b" }) do
+			local u = match.side[c].userId
+			if u and byUser[u] == match.id then
+				byUser[u] = nil
+			end
+		end
+		for u in pairs(match.spectators) do
+			if watching[u] == match.id then
+				watching[u] = nil
+			end
+		end
+	end)
+end
+
+-- result: "1-0" | "0-1" | "1/2-1/2" | "*" (aborted)
+local function finish(match, result, reason)
+	if match.status ~= "playing" then
+		return
+	end
+	match.clocks = clocksNow(match) -- before the status change, while the clock still runs
+	match.status = "ended"
+	match.result, match.reason = result, reason
+	match.endedAt = os.clock()
+	task.spawn(settle, match)
+end
+
+local function winFor(c)
+	return c == "w" and "1-0" or "0-1"
+end
+
+local function flag(match, c)
+	match.clocks[c] = 0
+	if cannotMate(match.pos, OTHER[c]) then
+		finish(match, "1/2-1/2", "timeout")
+	else
+		finish(match, winFor(OTHER[c]), "timeout")
+	end
+end
+
+-- Moves ---------------------------------------------------------------------------------------
+local applyMove -- forward
+
+local function aiMove(match)
+	local level = Config.Engine.levels[match.aiLevel]
+	local ply = match.ply
+	local pos = match.pos:clone()
+	local opts = { depth = level.depth, maxNodes = level.maxNodes, yield = yield }
+	local ok, m, score = pcall(Search.best, pos, opts)
+	if ok and m and level.randomCp > 0 and math.random() < 0.5 then
+		-- Weaker levels sometimes play the second-best move if it is within randomCp.
+		local ok2, m2, s2 = pcall(Search.best, pos, { depth = level.depth, maxNodes = level.maxNodes, yield = yield, exclude = m })
+		if ok2 and m2 and s2 and score and s2 >= score - level.randomCp then
+			m = m2
+		end
+	end
+	if match.status ~= "playing" or match.ply ~= ply then
+		return
+	end
+	local real = ok and m and match.pos:find(m.from, m.to, m.promo)
+	if not real then
+		warn("[Match] bot failed: " .. tostring(m))
+		finish(match, "*", "abort")
+		return
+	end
+	applyMove(match, match.pos.turn, real)
+end
+
+local STATUS = { checkmate = true, stalemate = true, repetition = true, fifty = true, insufficient = true }
+
+applyMove = function(match, color, move)
+	local now = os.clock()
+	if match.ply >= 2 and not match.side[color].ai then
+		local left = match.clocks[color] - (now - match.turnStart)
+		if left <= 0 then
+			flag(match, color)
+			return
+		end
+		match.clocks[color] = left + Config.TimeControls[match.tc].inc
+	end
+	local pos = match.pos
+	local before = pos:clone()
+	local san, uci = pos:san(move), pos:uci(move)
+	pos:play(move)
+	match.ply = match.ply + 1
+	match.sans[match.ply] = san
+	if match.drawOffer and match.drawOffer ~= color then
+		match.drawOffer = nil -- moving declines a pending offer
+	end
+	local e = { ply = match.ply, color = color, san = san, uci = uci, move = move, before = before }
+	local pkt = { id = match.id, uci = uci, san = san, fen = pos:fen() }
+	if match.live then
+		match.busy = true -- clocks paused while the server grades the move
+		local r = reviewEntry(match, e)
+		match.busy = false
+		pkt.events, pkt.threats, pkt.label = r.events, r.threats, r.label
+	else
+		local ok, pub = pcall(Analysis.publicEvents, before, move)
+		pkt.events = ok and pub.events or {}
+		pkt.threats = ok and wire(pub.threats) or {}
+		enqueue(match, e)
+	end
+	if match.status ~= "playing" then
+		return -- resigned / abandoned while the move was being graded
+	end
+	match.turnStart = os.clock()
+	pkt.clocks = clocksNow(match)
+	broadcast(match, "move", pkt)
+	local status = pos:status()
+	if status == "checkmate" then
+		finish(match, winFor(color), "checkmate")
+	elseif STATUS[status] then
+		finish(match, "1/2-1/2", status)
+	elseif match.side[pos.turn].ai then
+		task.spawn(aiMove, match)
+	end
+end
+
+-- Create --------------------------------------------------------------------------------------
+local function humanSide(player)
+	local profile = deps.DataService.get(player)
+	return {
+		userId = player.UserId, name = player.DisplayName,
+		rating = profile and profile.rating or Config.Rating.start,
+		games = profile and profile.games or 0,
+		title = profile and profile.title or "",
+	}
+end
+
+-- opts = {mode, tc, white = Player|nil, black = Player|nil, aiLevel}. nil side = bot.
+function MatchService.create(opts)
+	local cfg = Config.Modes[opts.mode]
+	local tc = Config.TimeControls[opts.tc]
+	if not cfg or not tc then
+		return nil
+	end
+	for _, p in ipairs({ opts.white or false, opts.black or false }) do
+		if p and (p.Parent ~= Players or MatchService.isBusy(p.UserId)) then
+			return nil
+		end
+	end
+	nextId = nextId + 1
+	local id = game.JobId:sub(1, 8) .. "-" .. nextId
+	local function side(p)
+		if p then
+			return humanSide(p)
+		end
+		local level = Config.Engine.levels[opts.aiLevel]
+		return { ai = true, name = level.name .. " (bot)", title = "" }
+	end
+	local match = {
+		id = id, mode = opts.mode, tc = tc.id, ranked = cfg.ranked, live = cfg.liveAnalysis,
+		aiLevel = opts.aiLevel, side = { w = side(opts.white), b = side(opts.black) },
+		pos = Board.new(), clocks = { w = tc.base, b = tc.base }, turnStart = os.clock(), ply = 0,
+		sans = {}, review = {}, queue = {}, reviewing = false, busy = false, status = "playing",
+		lastOffer = { w = -1000, b = -1000 }, gone = {}, spectators = {}, rematch = {},
+	}
+	matches[id] = match
+	for _, c in ipairs({ "w", "b" }) do
+		local p = playerOf(match.side[c])
+		if p then
+			byUser[p.UserId] = id
+			if watching[p.UserId] then
+				local old = matches[watching[p.UserId]]
+				if old then
+					old.spectators[p.UserId] = nil
+				end
+				watching[p.UserId] = nil
+			end
+			if deps.onMatchStart then
+				deps.onMatchStart(p)
+			end
+			sendStart(match, p, c)
+		end
+	end
+	if match.side.w.ai then
+		task.spawn(aiMove, match)
+	end
+	return match
+end
+
+-- Action handlers (payloads already validated by Net) ---------------------------------------
+local function mine(player, id)
+	local match = matches[id]
+	if not match then
+		return nil
+	end
+	return match, sideOf(match, player.UserId)
+end
+
+function MatchService.onMove(player, p)
+	local match, c = mine(player, p.id)
+	if not match or not c or match.status ~= "playing" or match.busy or match.pos.turn ~= c then
+		return
+	end
+	local move = match.pos:find(p.from, p.to, p.promo)
+	if not move then
+		deps.Net.toast(player, "Illegal move")
+		sendStart(match, player, c) -- resync the board
+		return
+	end
+	applyMove(match, c, move)
+end
+
+function MatchService.onResign(player, p)
+	local match, c = mine(player, p.id)
+	if match and c and match.status == "playing" then
+		finish(match, winFor(OTHER[c]), "resign")
+	end
+end
+
+function MatchService.onOfferDraw(player, p)
+	local match, c = mine(player, p.id)
+	if not match or not c or match.status ~= "playing" then
+		return
+	end
+	if match.side[OTHER[c]].ai then
+		deps.Net.toast(player, "The bot never takes draws.")
+		return
+	end
+	if match.ply - match.lastOffer[c] < M.drawOfferCooldownMoves * 2 then
+		deps.Net.toast(player, "Make a few moves before offering again.")
+		return
+	end
+	match.lastOffer[c] = match.ply
+	match.drawOffer = c
+	local opp = playerOf(match.side[OTHER[c]])
+	if opp then
+		deps.Net.send(opp, "drawOffer", { id = match.id, from = c })
+	end
+end
+
+function MatchService.onAnswerDraw(player, p)
+	local match, c = mine(player, p.id)
+	if not match or not c or match.status ~= "playing" or match.drawOffer ~= OTHER[c] then
+		return
+	end
+	match.drawOffer = nil
+	if p.yes then
+		finish(match, "1/2-1/2", "agreement")
+	else
+		local opp = playerOf(match.side[OTHER[c]])
+		if opp then
+			deps.Net.toast(opp, "Draw declined.")
+		end
+	end
+end
+
+function MatchService.onRematch(player, p)
+	local match, c = mine(player, p.id)
+	if not match or not c or match.status ~= "ended" or os.clock() - match.endedAt > M.rematchWindowSeconds then
+		return
+	end
+	local mode = match.ranked and "casual" or match.mode -- ranked rematches are casual: no rating farming
+	local opp = match.side[OTHER[c]]
+	if opp.ai then
+		local swapped = { mode = mode, tc = match.tc, aiLevel = match.aiLevel }
+		swapped[c == "w" and "black" or "white"] = player
+		MatchService.create(swapped)
+		return
+	end
+	match.rematch[c] = true
+	local oppPlayer = playerOf(opp)
+	if not oppPlayer then
+		deps.Net.toast(player, "Your opponent left.")
+	elseif match.rematch[OTHER[c]] then
+		match.rematch = {}
+		local white, black = playerOf(match.side.b), playerOf(match.side.w) -- colours swap
+		if not MatchService.create({ mode = mode, tc = match.tc, white = white, black = black }) then
+			deps.Net.toast(player, "Rematch unavailable.")
+		end
+	else
+		deps.Net.toast(oppPlayer, player.DisplayName .. " wants a rematch!")
+	end
+end
+
+function MatchService.onSpectate(player, p)
+	local match = matches[p.id]
+	if not match or match.status ~= "playing" or sideOf(match, player.UserId) or MatchService.isBusy(player.UserId) then
+		return
+	end
+	local old = matches[watching[player.UserId]]
+	if old then
+		old.spectators[player.UserId] = nil
+	end
+	watching[player.UserId] = match.id
+	match.spectators[player.UserId] = true
+	sendStart(match, player, nil)
+end
+
+function MatchService.onLeave(player)
+	local userId = player.UserId
+	local w = matches[watching[userId]]
+	if w then
+		w.spectators[userId] = nil
+	end
+	watching[userId] = nil
+	local match = activeMatch(userId)
+	if match then
+		finish(match, winFor(OTHER[sideOf(match, userId)]), "resign")
+	end
+end
+
+function MatchService.onReact(player, p)
+	local match = matches[p.id]
+	local userId = player.UserId
+	if not match or not (match.spectators[userId] or sideOf(match, userId)) then
+		return
+	end
+	local now = os.clock()
+	if reactAt[userId] and now - reactAt[userId] < REACT_COOLDOWN then
+		return
+	end
+	reactAt[userId] = now
+	broadcast(match, "reaction", { id = match.id, from = player.DisplayName, emoji = p.emoji })
+end
+
+function MatchService.onPlayAI(player, p)
+	if MatchService.isBusy(player.UserId) then
+		return
+	end
+	local opts = { mode = "ai", tc = p.tc, aiLevel = p.level }
+	opts[math.random() < 0.5 and "white" or "black"] = player
+	MatchService.create(opts)
+end
+
+function MatchService.onChallenge(player, p)
+	local target = Players:GetPlayerByUserId(p.userId)
+	if not target or target == player then
+		return
+	end
+	if MatchService.isBusy(player.UserId) or MatchService.isBusy(target.UserId) then
+		deps.Net.toast(player, "They are busy right now.")
+		return
+	end
+	challenges[target.UserId] = challenges[target.UserId] or {}
+	local prev = challenges[target.UserId][player.UserId]
+	if prev and os.clock() - prev.at < 5 then
+		return -- one challenge per 5s per pair: no popup spam
+	end
+	challenges[target.UserId][player.UserId] = { tc = p.tc, at = os.clock() }
+	deps.Net.send(target, "challenge", { from = { userId = player.UserId, name = player.DisplayName }, tc = p.tc })
+end
+
+function MatchService.onAnswerChallenge(player, p)
+	local list = challenges[player.UserId]
+	local c = list and list[p.fromId]
+	if not c then
+		return
+	end
+	list[p.fromId] = nil
+	local from = Players:GetPlayerByUserId(p.fromId)
+	if not from or os.clock() - c.at > CHALLENGE_TTL then
+		deps.Net.toast(player, "That challenge expired.")
+		return
+	end
+	if not p.yes then
+		deps.Net.toast(from, player.DisplayName .. " declined your challenge.")
+		return
+	end
+	local flip = math.random() < 0.5
+	if not MatchService.create({ mode = "friend", tc = c.tc, white = flip and from or player, black = flip and player or from }) then
+		deps.Net.toast(player, "Could not start the game.")
+	end
+end
+
+function MatchService.list()
+	local out = {}
+	for id, m in pairs(matches) do
+		if m.status == "playing" and #out < 20 then
+			out[#out + 1] = { id = id, white = who(m.side.w), black = who(m.side.b), tc = m.tc, ranked = m.ranked }
+		end
+	end
+	return out
+end
+
+-- Connection events ----------------------------------------------------------------------------
+function MatchService.playerAdded(player)
+	local match = activeMatch(player.UserId)
+	if not match then
+		return
+	end
+	local c = sideOf(match, player.UserId)
+	match.gone[c] = nil
+	sendStart(match, player, c)
+	local opp = playerOf(match.side[OTHER[c]])
+	if opp then
+		deps.Net.toast(opp, "Your opponent is back.")
+	end
+end
+
+function MatchService.playerRemoving(player)
+	local userId = player.UserId
+	local w = matches[watching[userId]]
+	if w then
+		w.spectators[userId] = nil
+	end
+	watching[userId] = nil
+	challenges[userId] = nil
+	reactAt[userId] = nil
+	local match = activeMatch(userId)
+	if match then
+		local c = sideOf(match, userId)
+		match.gone[c] = os.clock()
+		local opp = playerOf(match.side[OTHER[c]])
+		if opp then
+			deps.Net.toast(opp, "Opponent disconnected. They have " .. M.disconnectGraceSeconds .. "s to come back.")
+		end
+	end
+end
+
+local function tick()
+	local now = os.clock()
+	for _, match in pairs(matches) do
+		if match.status == "playing" and not match.busy then
+			local t = match.pos.turn
+			if match.ply < 2 then
+				if now - match.turnStart > M.abortIfNoFirstMoveSeconds and not match.side[t].ai then
+					finish(match, "*", "abort")
+				end
+			elseif running(match) and match.clocks[t] - (now - match.turnStart) <= 0 then
+				flag(match, t)
+			end
+			for _, c in ipairs({ "w", "b" }) do
+				local since = match.gone[c]
+				if since and match.status == "playing" and now - since > M.disconnectGraceSeconds then
+					if match.ply < 2 then
+						finish(match, "*", "abort")
+					else
+						finish(match, winFor(OTHER[c]), "abandon")
+					end
+				end
+			end
+		end
+	end
+end
+
+-- d = {Net, DataService, Leaderboard, onProfile = function(player, out), onMatchStart = function(player)}
+function MatchService.init(d)
+	deps = d
+	task.spawn(function()
+		while true do
+			task.wait(TICK)
+			local ok, err = pcall(tick)
+			if not ok then
+				warn("[Match] tick: " .. tostring(err))
+			end
+		end
+	end)
+end
+
+return MatchService
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX0000000E"><Properties><string name="Name">Matchmaking</string><ProtectedString name="Source"><![CDATA[-- Queues per (mode, tc). Pairs players on this server first; ranked uses a rating window that
+-- grows while waiting (Elo.window). Cross-server: waiting players are posted to a MemoryStore
+-- SortedMap per tc; a server that claims an opponent reserves a server, writes the match record
+-- and both servers teleport their player there. The reserved server trusts only the MemoryStore
+-- record (TeleportData comes through the client). Any MemoryStore/Teleport failure just leaves
+-- the player in the local queue (Studio never goes cross-server).
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
+local TeleportService = game:GetService("TeleportService")
+local MemoryStoreService = game:GetService("MemoryStoreService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Config = require(ReplicatedStorage.Shared.Config)
+local Elo = require(ReplicatedStorage.Shared.Elo)
+
+-- ponytail: timings for the MemoryStore path; move to Config if they need tuning
+local TICK = 1 -- local pairing interval
+local CROSS_TICK = 3 -- MemoryStore poll interval (keeps us far inside request quotas)
+local ENTRY_TTL = 30 -- queue entry expiry; re-posted every CROSS_TICK while waiting
+local MATCH_TTL = 300 -- match record expiry
+local ARRIVE_SECONDS = 60 -- reserved server waits this long for both players
+
+local Matchmaking = {}
+local deps -- {Net, DataService, MatchService}
+local queue = {} -- [userId] = {player, mode, tc, rating, since, posted}
+local maps = {} -- [tc] = SortedMap
+local records -- SortedMap of match records
+local cross = false
+
+local function entryKey(userId)
+	return tostring(userId)
+end
+
+local function compatible(mode, ra, wa, rb, wb)
+	if mode ~= "ranked" then
+		return true
+	end
+	return math.abs(ra - rb) <= math.min(Elo.window(wa), Elo.window(wb))
+end
+
+local function unpost(e)
+	if e.posted and maps[e.tc] then
+		pcall(maps[e.tc].RemoveAsync, maps[e.tc], entryKey(e.player.UserId))
+	end
+	e.posted = nil
+end
+
+local function remove(userId, notify)
+	local e = queue[userId]
+	if not e then
+		return
+	end
+	queue[userId] = nil
+	task.spawn(unpost, e)
+	if notify then
+		deps.Net.send(e.player, "queue", { searching = false, mode = e.mode, tc = e.tc })
+	end
+end
+
+function Matchmaking.join(player, p)
+	if deps.MatchService.isBusy(player.UserId) then
+		deps.Net.toast(player, "Finish your game first.")
+		return
+	end
+	local profile = deps.DataService.get(player)
+	if not profile or (p.mode == "ranked" and deps.DataService.isTemporary(player)) then
+		deps.Net.toast(player, "Your save did not load, so ranked is off this session.")
+		return
+	end
+	remove(player.UserId, false)
+	queue[player.UserId] = {
+		player = player, mode = p.mode, tc = p.tc, since = os.clock(),
+		rating = profile and profile.rating or Config.Rating.start,
+	}
+	deps.Net.send(player, "queue", { searching = true, mode = p.mode, tc = p.tc })
+end
+
+function Matchmaking.leave(player)
+	remove(player.UserId, true)
+end
+
+local function start(mode, tc, a, b)
+	local flip = math.random() < 0.5
+	return deps.MatchService.create({ mode = mode, tc = tc, white = flip and a or b, black = flip and b or a })
+end
+
+-- Local pairing: oldest waiter first.
+local function pairLocal()
+	local list = {}
+	for _, e in pairs(queue) do
+		if not e.claiming then
+			list[#list + 1] = e
+		end
+	end
+	table.sort(list, function(x, y)
+		return x.since < y.since
+	end)
+	local now, used = os.clock(), {}
+	for i, a in ipairs(list) do
+		for j = i + 1, #list do
+			local b = list[j]
+			if not used[a] and not used[b] and a.mode == b.mode and a.tc == b.tc
+				and compatible(a.mode, a.rating, now - a.since, b.rating, now - b.since) then
+				used[a], used[b] = true, true
+				remove(a.player.UserId, false)
+				remove(b.player.UserId, false)
+				if not start(a.mode, a.tc, a.player, b.player) then
+					deps.Net.send(a.player, "queue", { searching = false })
+					deps.Net.send(b.player, "queue", { searching = false })
+				end
+			end
+		end
+	end
+end
+
+-- Cross-server ------------------------------------------------------------------------------
+local function teleport(player, accessCode, data)
+	local opts = Instance.new("TeleportOptions")
+	opts.ReservedServerAccessCode = accessCode
+	opts:SetTeleportData(data)
+	local ok, err = pcall(TeleportService.TeleportAsync, TeleportService, game.PlaceId, { player }, opts)
+	if not ok then
+		warn("[MM] teleport: " .. tostring(err))
+		deps.Net.toast(player, "Could not reach the match server.")
+	end
+end
+
+-- Mark our own entry as taken (by us) so nobody else claims it while we claim someone.
+local function lockSelf(map, userId)
+	local ok, v = pcall(map.UpdateAsync, map, entryKey(userId), function(old)
+		if old and not old.claimed then
+			old.claimed = { by = userId }
+			return old
+		end
+		return nil
+	end, ENTRY_TTL)
+	return ok and v ~= nil
+end
+
+local function unlockSelf(map, userId)
+	pcall(map.UpdateAsync, map, entryKey(userId), function(old)
+		if old and old.claimed and old.claimed.by == userId and not old.claimed.matchKey then
+			old.claimed = nil
+			return old
+		end
+		return nil
+	end, ENTRY_TTL)
+end
+
+local function tryClaim(e, map, v)
+	local me = e.player.UserId
+	e.claiming = true -- keeps pairLocal off this entry while we yield
+	if queue[me] ~= e or not lockSelf(map, me) then
+		e.claiming = nil
+		return false
+	end
+	local okR, accessCode = pcall(TeleportService.ReserveServer, TeleportService, game.PlaceId)
+	if not okR then
+		unlockSelf(map, me)
+		return false
+	end
+	local matchKey = HttpService:GenerateGUID(false)
+	local flip = math.random() < 0.5
+	local record = { white = flip and me or v.userId, black = flip and v.userId or me, tc = e.tc, mode = e.mode }
+	local okW = pcall(records.SetAsync, records, matchKey, record, MATCH_TTL)
+	local claimed = false
+	if okW then
+		local okC, res = pcall(map.UpdateAsync, map, entryKey(v.userId), function(old)
+			if old and not old.claimed then
+				old.claimed = { by = me, matchKey = matchKey, accessCode = accessCode }
+				return old
+			end
+			return nil
+		end, ENTRY_TTL)
+		claimed = okC and res ~= nil
+	end
+	if not claimed or queue[me] ~= e then
+		unlockSelf(map, me)
+		e.claiming = nil
+		return false
+	end
+	queue[me] = nil
+	pcall(map.RemoveAsync, map, entryKey(me))
+	teleport(e.player, accessCode, { matchKey = matchKey, white = record.white, black = record.black, tc = e.tc })
+	return true
+end
+
+local function crossTick()
+	local ranges = {}
+	local now, wall = os.clock(), os.time()
+	local snapshot = {}
+	for userId, e in pairs(queue) do
+		snapshot[userId] = e
+	end
+	-- ponytail: a player claimed remotely can still be paired locally in the <= CROSS_TICK gap;
+	-- the remote opponent then times out back to the lobby (ARRIVE_SECONDS).
+	for userId, e in pairs(snapshot) do
+		local map = maps[e.tc]
+		local key = entryKey(userId)
+		-- Were we claimed by another server?
+		local okG, mine = pcall(map.GetAsync, map, key)
+		if queue[userId] ~= e then
+			-- matched locally or left while we yielded
+		elseif okG and mine and mine.claimed and mine.claimed.matchKey and mine.claimed.by ~= userId then
+			queue[userId] = nil
+			pcall(map.RemoveAsync, map, key)
+			teleport(e.player, mine.claimed.accessCode, { matchKey = mine.claimed.matchKey, tc = e.tc })
+		elseif okG and not (mine and mine.claimed) then
+			-- (Re)post ourselves, then look for someone on another server.
+			local since = wall - math.floor(now - e.since)
+			e.posted = pcall(map.SetAsync, map, key,
+				{ userId = userId, rating = e.rating, mode = e.mode, jobId = game.JobId, since = since },
+				ENTRY_TTL, e.rating) or nil
+			if not ranges[e.tc] then
+				local okR, items = pcall(map.GetRangeAsync, map, Enum.SortDirection.Ascending, 100)
+				ranges[e.tc] = okR and items or {}
+			end
+			for _, item in ipairs(ranges[e.tc]) do
+				local v = item.value
+				if type(v) == "table" and v.jobId ~= game.JobId and not v.claimed and v.mode == e.mode
+					and compatible(e.mode, e.rating, now - e.since, v.rating, wall - (v.since or wall)) then
+					if tryClaim(e, map, v) then
+						break
+					end
+				end
+			end
+		end
+	end
+end
+
+-- Reserved match server ------------------------------------------------------------------------
+local pending = {} -- [matchKey] = record (once verified)
+
+-- Called for every player after their profile loaded. No-op on public servers.
+function Matchmaking.playerJoined(player)
+	if game.PrivateServerId == "" or game.PrivateServerOwnerId ~= 0 or not records then
+		return
+	end
+	local data = player:GetJoinData().TeleportData
+	local matchKey = type(data) == "table" and data.matchKey
+	if type(matchKey) ~= "string" or #matchKey > Config.Net.maxPayloadString then
+		return
+	end
+	local record = pending[matchKey]
+	if not record then
+		local ok, r = pcall(records.GetAsync, records, matchKey)
+		if not ok or type(r) ~= "table" or not Config.TimeControls[r.tc] or not Config.Modes[r.mode] then
+			return
+		end
+		record = r
+		pending[matchKey] = record
+	end
+	if player.UserId ~= record.white and player.UserId ~= record.black then
+		return -- forged or stale TeleportData
+	end
+	local w, b = Players:GetPlayerByUserId(record.white), Players:GetPlayerByUserId(record.black)
+	if w and b and not record.started then
+		record.started = true
+		pcall(records.RemoveAsync, records, matchKey)
+		deps.MatchService.create({ mode = record.mode, tc = record.tc, white = w, black = b })
+		return
+	end
+	task.delay(ARRIVE_SECONDS, function()
+		if not record.started and player.Parent == Players then
+			deps.Net.toast(player, "Your opponent never arrived. Back to the lobby!")
+			pcall(TeleportService.TeleportAsync, TeleportService, game.PlaceId, { player })
+		end
+	end)
+end
+
+function Matchmaking.init(d)
+	deps = d
+	if not RunService:IsStudio() then
+		cross = pcall(function()
+			for id in pairs(Config.TimeControls) do
+				maps[id] = MemoryStoreService:GetSortedMap("mmq_" .. id)
+			end
+			records = MemoryStoreService:GetSortedMap("mm_matches")
+		end)
+	end
+	task.spawn(function()
+		while true do
+			task.wait(TICK)
+			local ok, err = pcall(pairLocal)
+			if not ok then
+				warn("[MM] " .. tostring(err))
+			end
+		end
+	end)
+	if cross then
+		task.spawn(function()
+			while true do
+				task.wait(CROSS_TICK)
+				local ok, err = pcall(crossTick)
+				if not ok then
+					warn("[MM] cross: " .. tostring(err))
+				end
+			end
+		end)
+	end
+end
+
+function Matchmaking.playerRemoving(player)
+	remove(player.UserId, false)
+end
+
+return Matchmaking
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX0000000F"><Properties><string name="Name">Net</string><ProtectedString name="Source"><![CDATA[-- Remotes, payload validation, per-player rate limiting. Every client message enters here.
+-- Handlers get a sanitized copy holding only whitelisted, type/range-checked fields.
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Config = require(ReplicatedStorage.Shared.Config)
+
+local Net = {}
+local handlers, queries, buckets = {}, {}, {}
+local Action, State, Query
+
+-- Validators ------------------------------------------------------------------------------
+local function int(lo, hi)
+	return function(v)
+		return type(v) == "number" and v == v and v % 1 == 0 and v >= lo and v <= hi
+	end
+end
+local function str(v)
+	return type(v) == "string" and #v > 0 and #v <= Config.Net.maxPayloadString
+end
+local function oneOf(set)
+	return function(v)
+		return type(v) == "string" and set[v] == true
+	end
+end
+local function opt(f)
+	return function(v)
+		return v == nil or f(v)
+	end
+end
+local function bool(v)
+	return type(v) == "boolean"
+end
+
+local tcs, emojis = {}, {}
+for id in pairs(Config.TimeControls) do
+	tcs[id] = true
+end
+for _, e in ipairs(Config.ReactionEmoji) do
+	emojis[e] = true
+end
+local sq = int(0, 63)
+local tc = oneOf(tcs)
+local id = str
+local userId = int(-2 ^ 53, 2 ^ 53) -- Studio test players are -1, -2...; GetPlayerByUserId rejects unknown ids
+
+-- kind -> { field = validator }. Unknown kinds and unknown fields are dropped.
+local SCHEMA = {
+	queue = { mode = oneOf({ ranked = true, casual = true }), tc = tc },
+	cancelQueue = {},
+	move = { id = id, from = sq, to = sq, promo = opt(oneOf({ q = true, r = true, b = true, n = true })) },
+	resign = { id = id },
+	offerDraw = { id = id },
+	answerDraw = { id = id, yes = bool },
+	rematch = { id = id },
+	playAI = { level = int(1, #Config.Engine.levels), tc = tc },
+	challenge = { userId = userId, tc = tc },
+	answerChallenge = { fromId = userId, yes = bool },
+	spectate = { id = id },
+	leaveMatch = {},
+	react = { id = id, emoji = oneOf(emojis) },
+	puzzleStart = { kind = oneOf({ daily = true, rush = true }) },
+	puzzleMove = { from = sq, to = sq, promo = opt(oneOf({ q = true, r = true, b = true, n = true })) },
+	equip = { itemId = str },
+	buy = { itemId = str },
+	settings = {}, -- filled below: every Config.DefaultSettings key, optional boolean
+}
+for k in pairs(Config.DefaultSettings) do
+	SCHEMA.settings[k] = opt(bool)
+end
+local QUERIES = { profile = true, leaderboard = true, matches = true, shop = true }
+
+-- Copy of payload with only schema fields; nil if any field fails its validator.
+local function sanitize(schema, payload)
+	local clean = {}
+	for field, check in pairs(schema) do
+		local v = payload[field]
+		if not check(v) then
+			return nil
+		end
+		clean[field] = v
+	end
+	return clean
+end
+
+-- Token bucket: Config.Net.maxActionsPerSecond refill, Config.Net.burst capacity. Shared by Action and Query.
+local function allow(player)
+	local now = os.clock()
+	local b = buckets[player]
+	if not b then
+		b = { tokens = Config.Net.burst, t = now }
+		buckets[player] = b
+	end
+	b.tokens = math.min(Config.Net.burst, b.tokens + (now - b.t) * Config.Net.maxActionsPerSecond)
+	b.t = now
+	if b.tokens < 1 then
+		return false
+	end
+	b.tokens = b.tokens - 1
+	return true
+end
+
+-- API ---------------------------------------------------------------------------------------
+function Net.on(kind, fn)
+	assert(SCHEMA[kind], "unknown action kind " .. tostring(kind))
+	handlers[kind] = fn
+end
+
+function Net.onQuery(kind, fn)
+	assert(QUERIES[kind], "unknown query kind " .. tostring(kind))
+	queries[kind] = fn
+end
+
+function Net.send(player, kind, payload)
+	if player and player.Parent == Players then
+		local ok, err = pcall(State.FireClient, State, player, kind, payload)
+		if not ok then
+			warn("[Net] send " .. kind .. ": " .. tostring(err))
+		end
+	end
+end
+
+function Net.toast(player, text)
+	Net.send(player, "toast", { text = text })
+end
+
+function Net.init()
+	local folder = ReplicatedStorage:FindFirstChild("Remotes") or Instance.new("Folder")
+	folder.Name = "Remotes"
+	local function remote(class, name)
+		local r = folder:FindFirstChild(name) or Instance.new(class)
+		r.Name = name
+		r.Parent = folder
+		return r
+	end
+	Action = remote("RemoteEvent", "Action")
+	State = remote("RemoteEvent", "State")
+	Query = remote("RemoteFunction", "Query")
+	folder.Parent = ReplicatedStorage
+
+	Action.OnServerEvent:Connect(function(player, kind, payload)
+		if type(kind) ~= "string" or not allow(player) then
+			return
+		end
+		local schema, fn = SCHEMA[kind], handlers[kind]
+		if not schema or not fn or (payload ~= nil and type(payload) ~= "table") then
+			return
+		end
+		local clean = sanitize(schema, payload or {})
+		if not clean then
+			return
+		end
+		local ok, err = pcall(fn, player, clean)
+		if not ok then
+			warn("[Net] " .. kind .. " from " .. player.UserId .. ": " .. tostring(err))
+		end
+	end)
+
+	Query.OnServerInvoke = function(player, kind)
+		if type(kind) ~= "string" or not QUERIES[kind] or not queries[kind] or not allow(player) then
+			return nil
+		end
+		local ok, res = pcall(queries[kind], player)
+		if not ok then
+			warn("[Net] query " .. kind .. ": " .. tostring(res))
+			return nil
+		end
+		return res
+	end
+
+	Players.PlayerRemoving:Connect(function(player)
+		buckets[player] = nil
+	end)
+end
+
+return Net
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000010"><Properties><string name="Name">Progression</string><ProtectedString name="Source"><![CDATA[-- Profile maths: default profile, XP/levels, streaks, coins, titles, daily challenges, seasons,
 -- per-game stats from a review. Pure (no Roblox services) so tests run anywhere.
 local Config = require(script and game:GetService("ReplicatedStorage").Shared.Config or "Config")
 
@@ -1238,7 +3249,6 @@ local CHALLENGES = {
 }
 
 local Progression = {}
-Progression.challenges = CHALLENGES
 
 local function copy(t)
 	local c = {}
@@ -1261,7 +3271,7 @@ function Progression.newProfile()
 		equipped = copy(Config.DefaultEquip),
 		owned = {}, -- [itemId] = true; price-0 items are always owned
 		history = {}, -- newest first: {opponent, result, delta, pgn, mode, time}
-		daily = { date = "", puzzleDone = false, puzzleFailed = false, challenges = {} },
+		daily = { day = -1, puzzleDone = false, puzzleFailed = false, challenges = {} },
 		season = 0, seasonXp = 0,
 		settings = copy(Config.DefaultSettings),
 		receipts = {}, -- processed Robux receipt ids (unused while product ids are 0)
@@ -1292,9 +3302,9 @@ function Progression.season(now)
 	return math.floor((now - P.seasonEpoch) / (P.seasonLengthDays * DAY)) + 1
 end
 
-function Progression.dateKey(now)
-	local d = os.date("!*t", now)
-	return string.format("%04d-%02d-%02d", d.year, d.month, d.day)
+-- UTC day number (days since 1970-01-01): the key for dailies and the daily puzzle.
+function Progression.day(now)
+	return math.floor(now / DAY)
 end
 
 function Progression.challengeDef(id)
@@ -1308,7 +3318,7 @@ end
 
 -- 3 distinct challenges, deterministic from the UTC day number (Park-Miller LCG).
 function Progression.dailyChallenges(now)
-	local s = math.floor(now / DAY) % 2147483646 + 1
+	local s = Progression.day(now) % 2147483646 + 1
 	local picks, used = {}, {}
 	while #picks < 3 do
 		s = (s * 16807) % 2147483647
@@ -1323,13 +3333,13 @@ end
 
 -- New UTC day resets dailies; new season resets season XP.
 function Progression.rollover(profile, now)
-	local date = Progression.dateKey(now)
-	if profile.daily.date ~= date then
+	local day = Progression.day(now)
+	if profile.daily.day ~= day then
 		local list = {}
 		for _, c in ipairs(Progression.dailyChallenges(now)) do
 			list[#list + 1] = { id = c.id, progress = 0, done = false }
 		end
-		profile.daily = { date = date, puzzleDone = false, puzzleFailed = false, challenges = list }
+		profile.daily = { day = day, puzzleDone = false, puzzleFailed = false, challenges = list }
 	end
 	local season = Progression.season(now)
 	if profile.season ~= season then
@@ -1464,6 +3474,29 @@ function Progression.applyStats(profile, stats, now)
 	return out
 end
 
+-- A solved puzzle: xp for every rush puzzle and for the first daily attempt (+ daily coins).
+-- Replaying a daily that was already solved or failed today pays nothing.
+function Progression.puzzleSolved(profile, daily, now)
+	Progression.rollover(profile, now)
+	local d = profile.daily
+	if daily and (d.puzzleDone or d.puzzleFailed) then
+		return { titles = {}, challenges = {}, levelUp = false }
+	end
+	if not daily then
+		d.rushPaid = (d.rushPaid or 0) + 1
+		if d.rushPaid > P.rushPaidPerDay then
+			return { titles = {}, challenges = {}, levelUp = false }
+		end
+	end
+	local out = Progression.applyStats(profile, { puzzles = 1, dailyPuzzle = daily and 1 or 0 }, now)
+	out.levelUp = addXp(profile, P.xpPuzzle) or out.levelUp
+	if daily then
+		d.puzzleDone = true
+		profile.coins = profile.coins + P.coinsDailyPuzzle
+	end
+	return out
+end
+
 local function has(list, id)
 	for _, v in ipairs(list or {}) do
 		if v == id then
@@ -1508,7 +3541,362 @@ function Progression.gameStats(review, color, result)
 end
 
 return Progression
-]]></ProtectedString></Properties></Item><Item class="Folder" referent="RBX0000000B"><Properties><string name="Name">World</string></Properties><Item class="ModuleScript" referent="RBX0000000A"><Properties><string name="Name">Lobby</string><ProtectedString name="Source"><![CDATA[-- Procedural lobby hall (no Studio file, no asset ids). Server calls Lobby.build() once.
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000011"><Properties><string name="Name">PuzzleData</string><ProtectedString name="Source"><![CDATA[-- Tactical puzzles. Generated and checked with python-chess + Stockfish 16 (depth 22, MultiPV 2):
+-- every solver move is legal and the only winning move (mates: no other mate as short; others:
+-- best move at least +2.00 and 2.50 clear of the second best). Replies are Stockfish's best defence.
+-- moves = UCI line, solver first. mate = the line ends in checkmate (any mating last move is accepted).
+-- Sorted by rating (Puzzle Rush walks this order).
+return {
+	{ name = "Arabian Mate", theme = "mate", rating = 750, goal = "Mate in 1", mate = true,
+		fen = "7k/R7/5N2/8/8/8/8/7K w - - 0 1",
+		moves = { "a7h7" } },
+	{ name = "Back Rank", theme = "backRank", rating = 750, goal = "Mate in 1", mate = true,
+		fen = "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1",
+		moves = { "d1d8" } },
+	{ name = "Back Rank Deflection", theme = "backRank", rating = 750, goal = "Mate in 1", mate = true,
+		fen = "2r3k1/5ppp/8/8/8/8/5PPP/2R1R1K1 w - - 0 1",
+		moves = { "c1c8" } },
+	{ name = "Caro-Kann Smother", theme = "smothered", rating = 750, goal = "Mate in 1", mate = true,
+		fen = "r1bqkb1r/pp1npppp/2p2n2/8/3PN3/8/PPP1QPPP/R1B1KBNR w KQkq - 3 6",
+		moves = { "e4d6" } },
+	{ name = "Epaulette Mate", theme = "mate", rating = 750, goal = "Mate in 1", mate = true,
+		fen = "3rkr2/8/8/8/2Q5/8/5PPP/6K1 w - - 0 1",
+		moves = { "c4e6" } },
+	{ name = "Fool's Mate", theme = "mate", rating = 750, goal = "Mate in 1", mate = true,
+		fen = "rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2",
+		moves = { "d8h4" } },
+	{ name = "Kieninger Trap", theme = "smothered", rating = 750, goal = "Mate in 1", mate = true,
+		fen = "r1b1k2r/ppppqppp/2n5/4n3/1PP2B2/5N2/1P1NPPPP/R2QKB1R b KQkq - 0 8",
+		moves = { "e5d3" } },
+	{ name = "Lolli's Mate", theme = "mate", rating = 750, goal = "Mate in 1", mate = true,
+		fen = "5rk1/5p1p/5PpQ/8/8/8/5PPP/6K1 w - - 0 1",
+		moves = { "h6g7" } },
+	{ name = "Scholar's Mate", theme = "mate", rating = 750, goal = "Mate in 1", mate = true,
+		fen = "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4",
+		moves = { "h5f7" } },
+	{ name = "Smothered Mate", theme = "smothered", rating = 750, goal = "Mate in 1", mate = true,
+		fen = "6rk/6pp/8/6N1/8/8/6PP/6K1 w - - 0 1",
+		moves = { "g5f7" } },
+	{ name = "Anastasia's Mate", theme = "sacrifice", rating = 1100, goal = "Mate in 2", mate = true,
+		fen = "5r1k/4Nppp/8/7Q/8/4R3/6PP/6K1 w - - 0 1",
+		moves = { "h5h7", "h8h7", "e3h3" } },
+	{ name = "Boden's Mate", theme = "mate", rating = 1100, goal = "Mate in 2", mate = true,
+		fen = "2k1rb1r/ppp3pp/2n2q2/3B1b2/5P2/2P1BQ2/PP1N1P1P/2KR3R b - - 0 14",
+		moves = { "f6c3", "b2c3", "f8a3" } },
+	{ name = "Legal's Mate", theme = "mate", rating = 1100, goal = "Mate in 2", mate = true,
+		fen = "rn1qkbnr/ppp2p1p/3p2p1/4N3/2B1P3/2N5/PPPP1PPP/R1BbK2R w KQkq - 0 6",
+		moves = { "c4f7", "e8e7", "c3d5" } },
+	{ name = "Opera Game", theme = "sacrifice", rating = 1100, goal = "Mate in 2", mate = true,
+		fen = "4kb1r/p2n1ppp/4q3/4p1B1/4P3/1Q6/PPP2PPP/2KR4 w k - 0 16",
+		moves = { "b3b8", "d7b8", "d1d8" } },
+	{ name = "Blackburne Shilling Trap", theme = "mate", rating = 1150, goal = "Win material", mate = false,
+		fen = "r1b1kbnr/pppp1Npp/8/6q1/2BnP3/8/PPPP1PPP/RNBQK2R b KQkq - 0 5",
+		moves = { "g5g2" } },
+	{ name = "Englund Gambit Trap", theme = "mate", rating = 1150, goal = "Win material", mate = false,
+		fen = "r1b1kbnr/pppp1ppp/2n5/4P3/8/2B2N2/PqP1PPPP/RN1QKB1R b KQkq - 1 6",
+		moves = { "f8b4" } },
+	{ name = "Noah's Ark Trap", theme = "trappedPiece", rating = 1150, goal = "Win material", mate = false,
+		fen = "r1bqkbnr/2p2ppp/p2p4/1p6/3QP3/1B6/PPP2PPP/RNB1K2R b KQkq - 0 8",
+		moves = { "c7c5" } },
+	{ name = "QGA Trap", theme = "fork", rating = 1150, goal = "Win material", mate = false,
+		fen = "rnbqkbnr/p3pppp/8/1p6/2pP4/4P3/1P3PPP/RNBQKBNR w KQkq - 0 6",
+		moves = { "d1f3" } },
+	{ name = "Siberian Trap", theme = "mateThreat", rating = 1150, goal = "Win material", mate = false,
+		fen = "r1b1kb1r/ppqp1ppp/2n1p3/8/2B1P1n1/2N2N1P/PP2QPP1/R1B2RK1 b kq - 0 9",
+		moves = { "c6d4" } },
+	{ name = "Damiano Defence", theme = "kingHunt", rating = 1400, goal = "Win material", mate = false,
+		fen = "rnbqkbnr/pppp2pp/8/4p3/4P3/8/PPPP1PPP/RNBQKB1R w KQkq - 0 4",
+		moves = { "d1h5", "e8e7", "h5e5" } },
+	{ name = "Elephant Trap", theme = "pin", rating = 1400, goal = "Win material", mate = false,
+		fen = "r1bqkb1r/pppn1ppp/5n2/3N2B1/3P4/8/PP2PPPP/R2QKBNR b KQkq - 0 6",
+		moves = { "f6d5", "g5d8", "f8b4" } },
+	{ name = "Lasker Trap", theme = "underpromotion", rating = 1400, goal = "Win material", mate = false,
+		fen = "rnbqk1nr/ppp2ppp/8/4P3/1BP5/4p3/PP3PPP/RN1QKBNR b KQkq - 0 6",
+		moves = { "e3f2", "e1e2", "f2g1n" } },
+	{ name = "Petrov Trap", theme = "discoveredCheck", rating = 1400, goal = "Win material", mate = false,
+		fen = "rnbqkb1r/pppp1ppp/5n2/4N3/8/8/PPPPQPPP/RNB1KB1R w KQkq - 2 5",
+		moves = { "e5c6", "d8e7", "c6e7" } },
+	{ name = "Royal Fork", theme = "fork", rating = 1400, goal = "Win material", mate = false,
+		fen = "q3k3/pp3ppp/8/1N6/8/8/PP3PPP/4K3 w - - 0 1",
+		moves = { "b5c7", "e8d8", "c7a8" } },
+	{ name = "Tarrasch Trap", theme = "pin", rating = 1400, goal = "Win material", mate = false,
+		fen = "r4rk1/2pqbppp/p1n1b3/1p1pP3/3Nn3/1BP5/PP3PPP/RNBQR1K1 w - - 5 12",
+		moves = { "d4e6", "f7e6", "e1e4" } },
+	{ name = "Reti vs Tartakower", theme = "sacrifice", rating = 1450, goal = "Mate in 3", mate = true,
+		fen = "rnb1kb1r/pp3ppp/2p5/4q3/4n3/3Q4/PPPB1PPP/2KR1BNR w kq - 0 9",
+		moves = { "d3d8", "e8d8", "d2g5", "d8c7", "g5d8" } },
+	{ name = "The Immortal Game", theme = "sacrifice", rating = 1450, goal = "Mate in 3", mate = true,
+		fen = "r1b1k1nr/p2p1ppp/n2B4/1p1NPN1P/6P1/3P1Q2/P1P1K3/q5b1 w kq - 2 21",
+		moves = { "f5g7", "e8d8", "f3f6", "g8f6", "d6e7" } },
+	{ name = "Lasker vs Thomas", theme = "kingHunt", rating = 1650, goal = "Find the winning attack", mate = false,
+		fen = "rn3rk1/pbppq1pp/1p2pb2/4N2Q/3PN3/3B4/PPP2PPP/R3K2R w KQ - 6 11",
+		moves = { "h5h7", "g8h7", "e4f6", "h7h6", "e5g4" } },
+	{ name = "The Evergreen Game", theme = "sacrifice", rating = 1650, goal = "Win material", mate = false,
+		fen = "1r2k1r1/pbppnp1p/1bn2P2/8/Q7/B1PB1q2/P4PPP/3RR1K1 w - - 0 20",
+		moves = { "e1e7", "e8d8", "e7d7", "d8c8", "d7d8" } },
+	{ name = "Philidor's Legacy", theme = "smothered", rating = 1800, goal = "Mate in 4", mate = true,
+		fen = "1r5k/6pp/8/4N3/2Q5/8/6PP/6K1 w - - 0 1",
+		moves = { "e5f7", "h8g8", "f7h6", "g8h8", "c4g8", "b8g8", "h6f7" } },
+}
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000012"><Properties><string name="Name">Puzzles</string><ProtectedString name="Source"><![CDATA[-- Daily puzzle (same for everyone, by UTC date) and Puzzle Rush (timed, strikes).
+-- The server holds the position and checks every move; the client only shows it.
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Config = require(ReplicatedStorage.Shared.Config)
+local Board = require(ReplicatedStorage.Shared.Chess.Board)
+local Progression = require(script.Parent.Progression)
+local DATA = require(script.Parent.PuzzleData)
+
+-- ponytail: Rush rules straight from the design; move to Config if they need tuning
+local RUSH_SECONDS = 180
+local RUSH_STRIKES = 3
+
+local Puzzles = {}
+local deps -- {Net, DataService, onProfile(player, out)}
+local sessions = {} -- [userId] = {kind, index, pos, step, strikes, score, deadline}
+
+function Puzzles.dailyIndex(now)
+	return Progression.day(now) % #DATA + 1
+end
+
+local function timeLeft(s)
+	return s.deadline and math.max(0, math.floor(s.deadline - os.clock())) or nil
+end
+
+local function common(s, t)
+	t.kind, t.strikes, t.maxStrikes, t.score, t.timeLeft = s.kind, s.strikes, s.kind == "rush" and RUSH_STRIKES or nil, s.score, timeLeft(s)
+	return t
+end
+
+local function present(player, s)
+	local pz = DATA[s.index]
+	s.pos, s.step = Board.new(pz.fen), 1
+	deps.Net.send(player, "puzzle", common(s, { fen = pz.fen, goal = pz.goal, rating = pz.rating }))
+end
+
+local function reward(player, daily)
+	local profile = deps.DataService.get(player)
+	if profile then
+		deps.onProfile(player, Progression.puzzleSolved(profile, daily, os.time()))
+	end
+end
+
+local function endRush(player, s, text)
+	if sessions[player.UserId] ~= s then
+		return
+	end
+	sessions[player.UserId] = nil
+	local profile = deps.DataService.get(player)
+	if profile and s.score > (profile.stats.rushBest or 0) then
+		profile.stats.rushBest = s.score
+		text = text .. " New best!"
+		deps.onProfile(player, nil)
+	end
+	deps.Net.send(player, "puzzleResult", common(s, { correct = false, finished = true, solved = s.score > 0, fen = s.pos:fen(), text = text }))
+end
+
+local function nextRush(player, s)
+	s.index = s.index + 1
+	if s.index > #DATA then
+		endRush(player, s, "You cleared every puzzle!")
+	else
+		present(player, s)
+	end
+end
+
+function Puzzles.start(player, kind)
+	local s = { kind = kind, strikes = 0, score = 0 }
+	if kind == "daily" then
+		s.index = Puzzles.dailyIndex(os.time())
+	else
+		s.index = 1
+		s.deadline = os.clock() + RUSH_SECONDS
+		task.delay(RUSH_SECONDS, function()
+			endRush(player, s, "Time's up!")
+		end)
+	end
+	sessions[player.UserId] = s
+	present(player, s)
+end
+
+local function parse(uci)
+	local promo = string.sub(uci, 5, 5)
+	return Board.sq(string.sub(uci, 1, 2)), Board.sq(string.sub(uci, 3, 4)), promo ~= "" and promo or nil
+end
+
+function Puzzles.move(player, p)
+	local s = sessions[player.UserId]
+	if not s then
+		return
+	end
+	if s.deadline and os.clock() > s.deadline then
+		endRush(player, s, "Time's up!")
+		return
+	end
+	local pz = DATA[s.index]
+	local m = s.pos:find(p.from, p.to, p.promo)
+	if not m then
+		deps.Net.send(player, "puzzleResult", common(s, { correct = false, finished = false, fen = s.pos:fen(), text = "Illegal move" }))
+		return
+	end
+	local uci = s.pos:uci(m)
+	local last = s.step == #pz.moves
+	s.pos:play(m)
+	local ok = uci == pz.moves[s.step] or (last and pz.mate and s.pos:status() == "checkmate")
+	if not ok then
+		s.pos:undo()
+		local answer = "Answer: " .. pz.moves[s.step]
+		if s.kind == "daily" then
+			sessions[player.UserId] = nil
+			local profile = deps.DataService.get(player)
+			if profile and not profile.daily.puzzleDone then
+				profile.daily.puzzleFailed = true
+			end
+			deps.Net.send(player, "puzzleResult", common(s, { correct = false, finished = true, solved = false, fen = s.pos:fen(), text = answer }))
+			return
+		end
+		s.strikes = s.strikes + 1
+		if s.strikes >= RUSH_STRIKES then
+			endRush(player, s, answer)
+			return
+		end
+		deps.Net.send(player, "puzzleResult", common(s, { correct = false, finished = false, fen = s.pos:fen(), text = answer }))
+		nextRush(player, s)
+		return
+	end
+	s.step = s.step + 1
+	if s.step > #pz.moves then
+		reward(player, s.kind == "daily")
+		if s.kind == "daily" then
+			sessions[player.UserId] = nil
+			deps.Net.send(player, "puzzleResult", common(s, { correct = true, finished = true, solved = true, fen = s.pos:fen(), uci = uci }))
+		else
+			s.score = s.score + 1
+			deps.Net.send(player, "puzzleResult", common(s, { correct = true, finished = false, fen = s.pos:fen(), uci = uci }))
+			nextRush(player, s)
+		end
+		return
+	end
+	local reply = pz.moves[s.step]
+	s.pos:play(s.pos:find(parse(reply)))
+	s.step = s.step + 1
+	deps.Net.send(player, "puzzleResult", common(s, { correct = true, finished = false, fen = s.pos:fen(), uci = reply }))
+end
+
+function Puzzles.stop(player)
+	sessions[player.UserId] = nil
+end
+
+-- d = {Net, DataService, onProfile}
+function Puzzles.init(d)
+	deps = d
+end
+
+return Puzzles
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000013"><Properties><string name="Name">Shop</string><ProtectedString name="Source"><![CDATA[-- Cosmetics for coins (server-side ownership) and title equipping.
+-- Robux plumbing (ProcessReceipt) exists but stays OFF while every product id is 0.
+local MarketplaceService = game:GetService("MarketplaceService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Config = require(ReplicatedStorage.Shared.Config)
+
+local RECEIPTS_KEPT = 50 -- ponytail: receipt ids remembered per profile for dedupe
+
+local Shop = {}
+
+local function item(id)
+	for _, c in ipairs(Config.Cosmetics) do
+		if c.id == id then
+			return c
+		end
+	end
+	return nil
+end
+
+local function owns(profile, c)
+	return c.price == 0 or profile.owned[c.id] == true
+end
+
+-- Returns ok, message.
+function Shop.buy(profile, itemId)
+	local c = item(itemId)
+	if not c then
+		return false, "Unknown item"
+	end
+	if owns(profile, c) then
+		return false, "Already owned"
+	end
+	if profile.coins < c.price then
+		return false, "Not enough coins"
+	end
+	profile.coins = profile.coins - c.price
+	profile.owned[c.id] = true
+	profile.equipped[c.kind] = c.id
+	return true, "Bought " .. c.name
+end
+
+-- itemId may be a cosmetic or a Config.Titles id.
+function Shop.equip(profile, itemId)
+	local c = item(itemId)
+	if c then
+		if not owns(profile, c) then
+			return false, "Not owned"
+		end
+		profile.equipped[c.kind] = c.id
+		return true, "Equipped " .. c.name
+	end
+	for _, t in ipairs(Config.Titles) do
+		if t.id == itemId then
+			if not profile.titles[t.id] then
+				return false, "Title locked"
+			end
+			profile.title = t.id
+			return true, "Title: " .. t.name
+		end
+	end
+	return false, "Unknown item"
+end
+
+-- Owner sets robuxProductId on a Config.Cosmetics entry to sell it for Robux (see docs/SETUP.md).
+-- deps: DataService, onGranted(player)
+function Shop.initReceipts(deps)
+	local byProduct = {}
+	local any = false
+	for _, c in ipairs(Config.Cosmetics) do
+		if (c.robuxProductId or 0) ~= 0 then
+			byProduct[c.robuxProductId] = c
+			any = true
+		end
+	end
+	if not any then
+		return -- payments disabled
+	end
+	MarketplaceService.ProcessReceipt = function(info)
+		local player = Players:GetPlayerByUserId(info.PlayerId)
+		local profile = player and deps.DataService.get(player)
+		local c = byProduct[info.ProductId]
+		if not profile or not c or deps.DataService.isTemporary(player) then
+			return Enum.ProductPurchaseDecision.NotProcessedYet
+		end
+		for _, r in ipairs(profile.receipts) do
+			if r == info.PurchaseId then
+				return Enum.ProductPurchaseDecision.PurchaseGranted
+			end
+		end
+		profile.owned[c.id] = true
+		table.insert(profile.receipts, info.PurchaseId)
+		while #profile.receipts > RECEIPTS_KEPT do
+			table.remove(profile.receipts, 1)
+		end
+		if not deps.DataService.save(player.UserId, false) then
+			return Enum.ProductPurchaseDecision.NotProcessedYet
+		end
+		deps.onGranted(player)
+		return Enum.ProductPurchaseDecision.PurchaseGranted
+	end
+end
+
+return Shop
+]]></ProtectedString></Properties></Item><Item class="Folder" referent="RBX00000015"><Properties><string name="Name">World</string></Properties><Item class="ModuleScript" referent="RBX00000014"><Properties><string name="Name">Lobby</string><ProtectedString name="Source"><![CDATA[-- Procedural lobby hall (no Studio file, no asset ids). Server calls Lobby.build() once.
 -- Server hooks: Lobby.onTableFilled(white, black, tableId), Lobby.onPrompt(player, kind),
 -- Lobby.promptFired (BindableEvent, same args), Lobby.setLeaderboard(rows), Lobby.tables.
 -- kinds: "puzzle" "ai" "shop" "spectate" "ranked".
@@ -1920,7 +4308,7 @@ function Lobby.build()
 end
 
 return Lobby
-]]></ProtectedString></Properties></Item></Item></Item><Item class="Folder" referent="RBX00000010"><Properties><string name="Name">Tests</string></Properties><Item class="ModuleScript" referent="RBX0000000D"><Properties><string name="Name">Elo.spec</string><ProtectedString name="Source"><![CDATA[-- Elo maths. Pure: runs in Studio (ServerScriptService.Tests) or a plain Lua 5.1 runner.
+]]></ProtectedString></Properties></Item></Item></Item><Item class="Folder" referent="RBX0000001C"><Properties><string name="Name">Tests</string></Properties><Item class="ModuleScript" referent="RBX00000017"><Properties><string name="Name">Elo.spec</string><ProtectedString name="Source"><![CDATA[-- Elo maths. Pure: runs in Studio (ServerScriptService.Tests) or a plain Lua 5.1 runner.
 local Elo = require(script and game:GetService("ReplicatedStorage").Shared.Elo or "Elo")
 local Config = require(script and game:GetService("ReplicatedStorage").Shared.Config or "Config")
 
@@ -1978,7 +4366,7 @@ return function(t)
 		t.eq(Elo.window(100000), Config.Rating.matchWindowMax)
 	end)
 end
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX0000000E"><Properties><string name="Name">Engine.spec</string><ProtectedString name="Source"><![CDATA[-- Engine specs: rules (perft + targeted), search and analysis.
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000018"><Properties><string name="Name">Engine.spec</string><ProtectedString name="Source"><![CDATA[-- Engine specs: rules (perft + targeted), search and analysis.
 -- Loads in Roblox (ServerScriptService.Tests) and in plain Lua 5.1 (tests/run_plain.lua).
 local Shared = script and game:GetService("ReplicatedStorage").Shared
 local Board = require(Shared and Shared.Chess.Board or "Board")
@@ -1990,9 +4378,15 @@ local START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 local KIWIPETE = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq -"
 local POS3 = "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - -"
 
+-- Studio kills scripts that run ~10s without yielding; perft runs ~200k nodes.
+local yieldCount = 0
 local function perft(pos, depth)
 	local moves = pos:legalMoves()
 	if depth == 1 then
+		yieldCount = yieldCount + 1
+		if task and yieldCount % 2000 == 0 then
+			task.wait()
+		end
 		return #moves
 	end
 	local n = 0
@@ -2185,7 +4579,7 @@ return function(t)
 		local pos = Board.new("rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3")
 		t.ok(pos:inCheck(), "in check")
 		t.ok(pos:attacked(Board.sq("e1"), "b"))
-		t.ok(not pos:attacked(Board.sq("e1"), "w"))
+		t.ok(not pos:attacked(Board.sq("a5"), "w"))
 	end)
 
 	t.test("checkmate and stalemate", function()
@@ -2390,7 +4784,7 @@ return function(t)
 		t.eq(Analysis.publicEvents(cap, move(cap, "h1g2")).captured, "bQ")
 	end)
 end
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX0000000F"><Properties><string name="Name">Progression.spec</string><ProtectedString name="Source"><![CDATA[-- Progression: pure profile maths (XP, levels, streaks, titles, dailies, seasons, review stats).
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000019"><Properties><string name="Name">Progression.spec</string><ProtectedString name="Source"><![CDATA[-- Progression: pure profile maths (XP, levels, streaks, titles, dailies, seasons, review stats).
 local Progression = require(script and game:GetService("ServerScriptService").Server.Progression or "Progression")
 local Config = require(script and game:GetService("ReplicatedStorage").Shared.Config or "Config")
 
@@ -2422,9 +4816,10 @@ return function(t)
 		t.eq(Progression.season(P.seasonEpoch + P.seasonLengthDays * DAY), 2)
 	end)
 
-	t.test("date key is the UTC date", function()
-		t.eq(Progression.dateKey(0), "1970-01-01")
-		t.eq(Progression.dateKey(P.seasonEpoch), "2025-12-08")
+	t.test("day number is the UTC day", function()
+		t.eq(Progression.day(0), 0)
+		t.eq(Progression.day(DAY - 1), 0)
+		t.eq(Progression.day(P.seasonEpoch), 20430) -- 2025-12-08
 	end)
 
 	t.test("a ranked win adds games, wins, streak, xp, coins and rating", function()
@@ -2506,7 +4901,7 @@ return function(t)
 		t.eq(p.daily.puzzleDone, true)
 		Progression.rollover(p, NOW + DAY)
 		t.eq(p.daily.puzzleDone, false)
-		t.eq(p.daily.date, Progression.dateKey(NOW + DAY))
+		t.eq(p.daily.day, Progression.day(NOW + DAY))
 		t.eq(#p.daily.challenges, 3)
 	end)
 
@@ -2548,6 +4943,45 @@ return function(t)
 		t.eq(p.xp, 2 * P.xpBrilliant)
 	end)
 
+	t.test("first daily puzzle solve pays xp and coins once", function()
+		local p = Progression.newProfile()
+		Progression.puzzleSolved(p, true, NOW)
+		t.eq(p.xp, P.xpPuzzle)
+		t.eq(p.daily.puzzleDone, true)
+		t.eq(p.stats.puzzles, 1)
+		local coins = p.coins
+		t.ok(coins >= P.coinsDailyPuzzle, "daily coins")
+		Progression.puzzleSolved(p, true, NOW)
+		t.eq(p.xp, P.xpPuzzle)
+		t.eq(p.coins, coins)
+	end)
+
+	t.test("a failed daily puzzle pays nothing on a later solve", function()
+		local p = Progression.newProfile()
+		Progression.rollover(p, NOW)
+		p.daily.puzzleFailed = true
+		Progression.puzzleSolved(p, true, NOW)
+		t.eq(p.xp, 0)
+		t.eq(p.coins, 0)
+	end)
+
+	t.test("rush puzzles pay xp but no coins", function()
+		local p = Progression.newProfile()
+		Progression.puzzleSolved(p, false, NOW)
+		Progression.puzzleSolved(p, false, NOW)
+		t.eq(p.xp, 2 * P.xpPuzzle)
+		t.eq(p.stats.puzzles, 2)
+		t.eq(p.daily.puzzleDone, false)
+	end)
+
+	t.test("rush xp stops after the daily cap", function()
+		local p = Progression.newProfile()
+		for _ = 1, P.rushPaidPerDay + 5 do
+			Progression.puzzleSolved(p, false, NOW)
+		end
+		t.eq(p.stats.puzzles, P.rushPaidPerDay)
+	end)
+
 	t.test("game stats are counted for one colour from the review", function()
 		local review = {
 			{ color = "w", label = "Blunder", events = { "BLUNDER" }, evalAfter = 700 },
@@ -2568,7 +5002,91 @@ return function(t)
 		t.eq(Progression.gameStats(review, "b", "loss").lostWinning, 0)
 	end)
 end
-]]></ProtectedString></Properties></Item></Item></Item><Item class="StarterPlayer" referent="RBX0000001D"><Properties><string name="Name">StarterPlayer</string></Properties><Item class="StarterPlayerScripts" referent="RBX0000001C"><Properties><string name="Name">StarterPlayerScripts</string></Properties><Item class="Folder" referent="RBX0000001B"><Properties><string name="Name">Client</string></Properties><Item class="Folder" referent="RBX00000013"><Properties><string name="Name">Fx</string></Properties><Item class="ModuleScript" referent="RBX00000012"><Properties><string name="Name">Fx</string><ProtectedString name="Source"><![CDATA[-- Juice: banners, emoji, shake, glow, particles, zoom, checkmate celebration, sounds.
+]]></ProtectedString></Properties></Item><Item class="Script" referent="RBX0000001A"><Properties><string name="Name">Runner</string><ProtectedString name="Source"><![CDATA[-- Runs every "*.spec" ModuleScript in this folder when ServerScriptService has
+-- attribute RunTests = true. Each spec returns function(t).
+local RunService = game:GetService("RunService")
+local ServerScriptService = game:GetService("ServerScriptService")
+
+if ServerScriptService:GetAttribute("RunTests") ~= true then
+	return
+end
+
+local passed, failed = 0, 0
+local t = {}
+
+function t.eq(a, b, msg)
+	if a ~= b then
+		error((msg or "eq") .. ": expected " .. tostring(b) .. ", got " .. tostring(a), 2)
+	end
+end
+
+function t.ok(v, msg)
+	if not v then
+		error(msg or "expected a true value", 2)
+	end
+end
+
+function t.test(name, fn)
+	local ok, err = pcall(fn)
+	if ok then
+		passed = passed + 1
+		print("PASS " .. name)
+	else
+		failed = failed + 1
+		warn("FAIL " .. name .. ": " .. tostring(err))
+	end
+	task.wait() -- let the server breathe between tests (perft is heavy)
+end
+
+for _, child in ipairs(script.Parent:GetChildren()) do
+	if child:IsA("ModuleScript") and child.Name:sub(-5) == ".spec" then
+		local ok, spec = pcall(require, child)
+		if ok and type(spec) == "function" then
+			spec(t)
+		else
+			failed = failed + 1
+			warn("FAIL loading " .. child.Name .. ": " .. tostring(spec))
+		end
+	end
+end
+
+print(string.format("Tests: %d passed, %d failed", passed, failed))
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX0000001B"><Properties><string name="Name">run_plain</string><ProtectedString name="Source"><![CDATA[-- Runs the specs under a plain Lua 5.1 interpreter: lua5.1 roblox/tests/run_plain.lua
+local dir = (arg and arg[0] or ""):match("^(.*)[/\\]") or "."
+package.path = dir .. "/../src/shared/?.lua;" .. dir .. "/../src/shared/Chess/?.lua;" .. dir .. "/../src/server/?.lua;"
+	.. package.path
+
+local passed, failed = 0, 0
+local t = {}
+function t.eq(a, b, msg)
+	if a ~= b then
+		error((msg or "eq") .. ": expected " .. tostring(b) .. ", got " .. tostring(a), 2)
+	end
+end
+function t.ok(v, msg)
+	if not v then
+		error(msg or "expected a true value", 2)
+	end
+end
+function t.test(name, fn)
+	local ok, err = pcall(fn)
+	if ok then
+		passed = passed + 1
+		print("PASS " .. name)
+	else
+		failed = failed + 1
+		print("FAIL " .. name .. ": " .. tostring(err))
+	end
+end
+
+-- ponytail: plain Lua cannot list a folder; add new spec files here.
+for _, file in ipairs({ "Engine.spec.lua", "Elo.spec.lua", "Progression.spec.lua" }) do
+	dofile(dir .. "/" .. file)(t)
+end
+
+print(string.format("Tests: %d passed, %d failed", passed, failed))
+os.exit(failed == 0 and 0 or 1)
+]]></ProtectedString></Properties></Item></Item></Item><Item class="StarterPlayer" referent="RBX0000002A"><Properties><string name="Name">StarterPlayer</string></Properties><Item class="StarterPlayerScripts" referent="RBX00000029"><Properties><string name="Name">StarterPlayerScripts</string></Properties><Item class="Folder" referent="RBX00000028"><Properties><string name="Name">Client</string></Properties><Item class="Folder" referent="RBX0000001F"><Properties><string name="Name">Fx</string></Properties><Item class="ModuleScript" referent="RBX0000001E"><Properties><string name="Name">Fx</string><ProtectedString name="Source"><![CDATA[-- Juice: banners, emoji, shake, glow, particles, zoom, checkmate celebration, sounds.
 -- Every effect checks the player's settings; competitive mode turns visuals off in ranked.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local SoundService = game:GetService("SoundService")
@@ -2854,7 +5372,7 @@ function Fx:move(view, m, slow)
 end
 
 return Fx
-]]></ProtectedString></Properties></Item></Item><Item class="LocalScript" referent="RBX00000014"><Properties><string name="Name">Main</string><ProtectedString name="Source"><![CDATA[-- Client entry: builds the app shell, owns the `app` context and routes server State to screens.
+]]></ProtectedString></Properties></Item></Item><Item class="LocalScript" referent="RBX00000020"><Properties><string name="Name">Main</string><ProtectedString name="Source"><![CDATA[-- Client entry: builds the app shell, owns the `app` context and routes server State to screens.
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local GuiService = game:GetService("GuiService")
@@ -3168,6 +5686,9 @@ local handlers = {
 		app.show("puzzle")
 	end,
 	puzzleResult = function(p)
+		if app.current ~= "puzzle" then
+			return -- player left the puzzle screen; the Rush timer may still end on the server
+		end
 		app.puzzle:result(p)
 	end,
 	toast = function(p)
@@ -3204,7 +5725,7 @@ task.spawn(function()
 		setProfile(p)
 	end
 end)
-]]></ProtectedString></Properties></Item><Item class="Folder" referent="RBX0000001A"><Properties><string name="Name">UI</string></Properties><Item class="ModuleScript" referent="RBX00000015"><Properties><string name="Name">BoardView</string><ProtectedString name="Source"><![CDATA[-- Interactive 2D board. Renders a FEN, animates the diff, offers tap-to-move and drag-to-move.
+]]></ProtectedString></Properties></Item><Item class="Folder" referent="RBX00000027"><Properties><string name="Name">UI</string></Properties><Item class="ModuleScript" referent="RBX00000021"><Properties><string name="Name">BoardView</string><ProtectedString name="Source"><![CDATA[-- Interactive 2D board. Renders a FEN, animates the diff, offers tap-to-move and drag-to-move.
 -- Legality hints come from Shared.Chess.Board; the server still decides every move.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
@@ -3435,6 +5956,9 @@ function BoardView:setPosition(fen, last, animate)
 			keep[sq] = l
 			if not animate then
 				l.gui.Rotation = 0 -- undo a checkmate topple
+				l.gui.Position = self:pos(sq)
+			elseif l.gui.Position ~= self:pos(sq) then -- a dropped piece the server put back
+				Kit.tween(l.gui, glide, { Position = self:pos(sq) })
 			end
 		else
 			table.insert(strays, { sq = sq, l = l })
@@ -3695,7 +6219,7 @@ function BoardView:destroy()
 end
 
 return BoardView
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000016"><Properties><string name="Name">Kit</string><ProtectedString name="Source"><![CDATA[-- Small instance/style helpers shared by every screen. No state: everything here is pure.
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000022"><Properties><string name="Name">Kit</string><ProtectedString name="Source"><![CDATA[-- Small instance/style helpers shared by every screen. No state: everything here is pure.
 local TweenService = game:GetService("TweenService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -3957,7 +6481,7 @@ function Kit.clear(frame)
 end
 
 return Kit
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000017"><Properties><string name="Name">Match</string><ProtectedString name="Source"><![CDATA[-- Match screen (players and spectators): board, player cards + clocks, move list, actions,
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000023"><Properties><string name="Name">Match</string><ProtectedString name="Source"><![CDATA[-- Match screen (players and spectators): board, player cards + clocks, move list, actions,
 -- draw prompt, game-over modal with review, reactions. Server is authoritative; clocks here
 -- only count down locally between server updates.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -4117,11 +6641,16 @@ function Match:cardFor(color)
 	return self.cards.top
 end
 
+-- Same rule as the server: clocks start after both first moves and never run for the bot.
 function Match:running()
-	if self.over or self.ply < 1 then
+	if self.over or self.ply - self.startPly < 2 then
 		return nil
 	end
-	return self.view:turn()
+	local turn = self.view:turn()
+	if self.players[turn] and self.players[turn].ai then
+		return nil
+	end
+	return turn
 end
 
 function Match:clockNow(c)
@@ -4216,6 +6745,16 @@ end
 -- p: matchStart {id, white, black, fen, tc, color, ranked, mode, spectator, clocks?}
 function Match:start(p)
 	local app = self.app
+	if self.id and p.id == self.id and not self.over and p.fen then
+		-- Resync of the game we are in: reset board and clocks only.
+		if p.clocks then
+			self.clocks = { w = tonumber(p.clocks.w) or self.clocks.w, b = tonumber(p.clocks.b) or self.clocks.b }
+			self.stamp = os.clock()
+		end
+		self.view:setPosition(p.fen, nil, false)
+		self.view:setInteractive(self.color)
+		return
+	end
 	self.id = p.id
 	self.spectator = p.spectator and true or false
 	self.color = (not self.spectator) and p.color or nil
@@ -4449,7 +6988,7 @@ function Match:showEnd(p)
 end
 
 return Match
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000018"><Properties><string name="Name">Menu</string><ProtectedString name="Source"><![CDATA[-- Home / Play menu and its pages: AI, puzzles, friends, spectate, leaderboard, profile, shop,
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000024"><Properties><string name="Name">Menu</string><ProtectedString name="Source"><![CDATA[-- Home / Play menu and its pages: AI, puzzles, friends, spectate, leaderboard, profile, shop,
 -- settings; plus the queue screen and incoming-challenge prompt.
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -4905,10 +7444,14 @@ function Menu:page_settings(col)
 end
 
 -- Queue screen ------------------------------------------------------------------------------
--- p: { searching = bool, mode =, tc = }
+-- p: { searching = bool, mode =, tc = }  (or { state = "searching" | "idle" })
 function Menu:queue(p)
 	local app = self.app
-	if p.searching == false then
+	local searching = p.searching
+	if searching == nil then
+		searching = p.state == nil or p.state == "searching"
+	end
+	if not searching then
 		if self.q then
 			self.q:Destroy()
 			self.q = nil
@@ -4972,7 +7515,178 @@ function Menu:challenge(p)
 end
 
 return Menu
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000019"><Properties><string name="Name">Replay</string><ProtectedString name="Source"><![CDATA[-- "Watch highlights": replays a finished game, quick through quiet moves, slow with banners and
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000025"><Properties><string name="Name">Puzzle</string><ProtectedString name="Source"><![CDATA[-- Puzzle view: Daily Puzzle and Puzzle Rush (timer + strikes). The server checks every move.
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
+local Kit = require(script.Parent.Kit)
+local BoardView = require(script.Parent.BoardView)
+local Fx = require(script.Parent.Parent:WaitForChild("Fx"):WaitForChild("Fx"))
+
+local Puzzle = {}
+Puzzle.__index = Puzzle
+
+local HEAD_H = 64
+local INFO_H = 110
+
+function Puzzle.new(app)
+	local self = setmetatable({ app = app, kind = "daily", strikes = 0, maxStrikes = 3, score = 0 }, Puzzle)
+	local f = Kit.new("Frame", { Name = "Puzzle", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Visible = false, Parent = app.stage })
+	self.frame = f
+
+	local head = Kit.frame(f, { Size = UDim2.new(1, 0, 0, HEAD_H) })
+	Kit.new("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12), Parent = head })
+	Kit.list(head, true, 12)
+	Kit.button(head, "◀  Exit", "ghost", function()
+		app.show("home")
+	end, { Size = UDim2.fromOffset(110, 48), LayoutOrder = 1 })
+	self.title = Kit.text(head, "", { Size = UDim2.new(0.5, -60, 0, 40), Font = Kit.Display, TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = 2 }, 36)
+	self.rating = Kit.text(head, "", { Size = UDim2.new(0.5, -80, 0, 30), Font = Kit.Bold, TextColor3 = Kit.C.muted, TextXAlignment = Enum.TextXAlignment.Right, LayoutOrder = 3 }, 20)
+
+	self.host = Kit.new("Frame", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0), Parent = f })
+	self.view = BoardView.new(self.host, {
+		onMove = function(from, to, promo)
+			app.send("puzzleMove", { from = from, to = to, promo = promo })
+			self.view:setInteractive(nil)
+			self.status.Text = "…"
+		end,
+	})
+
+	local info = Kit.frame(f, { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -12), Size = UDim2.new(1, -24, 0, INFO_H) })
+	Kit.new("UISizeConstraint", { MaxSize = Vector2.new(720, INFO_H), Parent = info })
+	Kit.corner(info, 14)
+	Kit.pad(info, 10)
+	self.goal = Kit.text(info, "", { Size = UDim2.new(1, 0, 0, 30), Font = Kit.Display, TextXAlignment = Enum.TextXAlignment.Left }, 30)
+	self.status = Kit.text(info, "", { Size = UDim2.new(1, 0, 0, 22), Position = UDim2.fromOffset(0, 34), Font = Kit.Bold, TextColor3 = Kit.C.muted, TextXAlignment = Enum.TextXAlignment.Left, RichText = true }, 20)
+	self.rush = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 30), Position = UDim2.fromOffset(0, 60), Parent = info })
+	self.timer = Kit.text(self.rush, "", { Size = UDim2.new(0.33, 0, 1, 0), Font = Enum.Font.RobotoMono, TextXAlignment = Enum.TextXAlignment.Left }, 26)
+	self.strikeText = Kit.text(self.rush, "", { Size = UDim2.new(0.33, 0, 1, 0), Position = UDim2.fromScale(0.33, 0) }, 24)
+	self.scoreText = Kit.text(self.rush, "", { Size = UDim2.new(0.34, 0, 1, 0), Position = UDim2.fromScale(0.66, 0), Font = Kit.Bold, TextXAlignment = Enum.TextXAlignment.Right }, 24)
+
+	f:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		self:layout()
+	end)
+	RunService.Heartbeat:Connect(function()
+		if f.Visible and self.deadline then
+			local t = math.max(0, self.deadline - os.clock())
+			self.timer.Text = "⏱ " .. Kit.clock(t)
+			self.timer.TextColor3 = t < 15 and Kit.hex("#E2675C") or Kit.C.ink
+		end
+	end)
+	return self
+end
+
+function Puzzle:layout()
+	local s = self.app.scale()
+	local W, H = self.frame.AbsoluteSize.X / s, self.frame.AbsoluteSize.Y / s
+	local b = math.max(120, math.min(W - 24, H - HEAD_H - INFO_H - 36))
+	self.host.Position = UDim2.new(0.5, 0, 0, HEAD_H + 12)
+	self.host.Size = UDim2.fromOffset(b, b)
+end
+
+function Puzzle:refreshCosmetics()
+	local eq = self.app.equipped()
+	local b = Config.Boards[eq.board] or Config.Boards[Config.DefaultEquip.board]
+	self.view:setColors(Kit.hex(b.light), Kit.hex(b.dark))
+	self.view:setPieceSet((string.gsub(eq.pieces or "", "^pieces_", "")))
+end
+
+function Puzzle:paintRush()
+	self.rush.Visible = self.kind == "rush"
+	self.strikeText.Text = string.rep("❌", self.strikes) .. string.rep("⬜", math.max(0, self.maxStrikes - self.strikes))
+	self.scoreText.Text = "Score " .. tostring(self.score)
+end
+
+function Puzzle:flash(color)
+	local fl = Kit.frame(self.view.overlay, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = color, BackgroundTransparency = 0.45, ZIndex = 8 })
+	Kit.tween(fl, 0.5, { BackgroundTransparency = 1 })
+	task.delay(0.55, function()
+		fl:Destroy()
+	end)
+end
+
+-- p: puzzle {fen, goal, rating, kind?, timeLeft?, strikes?, maxStrikes?, score?}
+function Puzzle:show(p)
+	if self.doneClose then
+		self.doneClose()
+		self.doneClose = nil
+	end
+	self.kind = p.kind or self.kind
+	self.fen = p.fen
+	self.solver = string.match(p.fen or "", "^%S+%s+(%a)") or "w"
+	self.strikes = tonumber(p.strikes) or (self.kind == "rush" and self.strikes or 0)
+	self.maxStrikes = tonumber(p.maxStrikes) or self.maxStrikes
+	self.score = tonumber(p.score) or self.score
+	if p.timeLeft then
+		self.deadline = os.clock() + p.timeLeft
+	elseif self.kind ~= "rush" then
+		self.deadline = nil
+	end
+	self.title.Text = self.kind == "rush" and "⚡ PUZZLE RUSH" or "🧩 DAILY PUZZLE"
+	self.rating.Text = p.rating and ("Rating " .. tostring(p.rating)) or ""
+	self.goal.Text = tostring(p.goal or "Find the best move")
+	self.status.Text = (self.solver == "w" and "White" or "Black") .. " to move"
+	self:refreshCosmetics()
+	self.view:setFlipped(self.solver == "b")
+	self.view:setPosition(p.fen, nil, false)
+	self.view:setInteractive(self.solver)
+	self:paintRush()
+	self:layout()
+end
+
+-- p: puzzleResult {correct, fen?, uci?, finished?, solved?, strikes?, score?, timeLeft?, text?}
+function Puzzle:result(p)
+	local app = self.app
+	self.strikes = tonumber(p.strikes) or self.strikes
+	self.score = tonumber(p.score) or self.score
+	if p.timeLeft then
+		self.deadline = os.clock() + p.timeLeft
+	end
+	if p.correct then
+		self:flash(Kit.C.good)
+		app.fx:sound("move")
+		self.status.Text = '<font color="#81B64C">✓ Correct</font>' .. (p.finished and "" or " · keep going")
+	else
+		self:flash(Kit.C.red)
+		app.fx:sound("blunder")
+		app.fx:shake(0.3)
+		self.status.Text = '<font color="#E2675C">✗ Not the move</font>'
+	end
+	self.fen = p.fen or self.fen
+	self.view:setPosition(self.fen, Fx.squares(p.uci), true)
+	if p.text then
+		self.status.Text = self.status.Text .. " · " .. tostring(p.text)
+	end
+	self:paintRush()
+	if not p.finished then
+		self.view:setInteractive(self.solver)
+		return
+	end
+	self.deadline = nil
+	local solved = p.solved
+	if solved == nil then
+		solved = p.correct
+	end
+	if solved and self.kind ~= "rush" then
+		app.fx:bannerText("SOLVED!", Kit.C.good)
+	end
+	local title = self.kind == "rush" and ("RUSH OVER · " .. tostring(self.score)) or (solved and "SOLVED! 🧠" or "FAILED 💀")
+	local _, _, close = app.modal(title, self.kind == "rush" and "Puzzles solved before the clock or strikes ran out." or "Come back tomorrow for a new one.", {
+		{ "Home", "ghost", function()
+			app.show("home")
+		end },
+		{ self.kind == "rush" and "Go again" or "Puzzle Rush", "primary", function()
+			self.kind = "rush"
+			self.strikes, self.score = 0, 0
+			app.send("puzzleStart", { kind = "rush" })
+		end },
+	})
+	self.doneClose = close
+end
+
+return Puzzle
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX00000026"><Properties><string name="Name">Replay</string><ProtectedString name="Source"><![CDATA[-- "Watch highlights": replays a finished game, quick through quiet moves, slow with banners and
 -- emoji at the big moments. "Hide UI" leaves only the board + effects for screen recording.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 

@@ -1,9 +1,9 @@
 -- Runs every "*.spec" ModuleScript in this folder when ServerScriptService has
--- attribute RunTests = true, or in Studio. Each spec returns function(t).
+-- attribute RunTests = true. Each spec returns function(t).
 local RunService = game:GetService("RunService")
 local ServerScriptService = game:GetService("ServerScriptService")
 
-if not (ServerScriptService:GetAttribute("RunTests") == true or RunService:IsStudio()) then
+if ServerScriptService:GetAttribute("RunTests") ~= true then
 	return
 end
 

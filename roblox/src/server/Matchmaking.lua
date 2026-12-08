@@ -62,8 +62,12 @@ function Matchmaking.join(player, p)
 		deps.Net.toast(player, "Finish your game first.")
 		return
 	end
-	remove(player.UserId, false)
 	local profile = deps.DataService.get(player)
+	if not profile or (p.mode == "ranked" and deps.DataService.isTemporary(player)) then
+		deps.Net.toast(player, "Your save did not load, so ranked is off this session.")
+		return
+	end
+	remove(player.UserId, false)
 	queue[player.UserId] = {
 		player = player, mode = p.mode, tc = p.tc, since = os.clock(),
 		rating = profile and profile.rating or Config.Rating.start,

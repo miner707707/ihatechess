@@ -158,11 +158,16 @@ function Match:cardFor(color)
 	return self.cards.top
 end
 
+-- Same rule as the server: clocks start after both first moves and never run for the bot.
 function Match:running()
-	if self.over or self.ply < 1 then
+	if self.over or self.ply - self.startPly < 2 then
 		return nil
 	end
-	return self.view:turn()
+	local turn = self.view:turn()
+	if self.players[turn] and self.players[turn].ai then
+		return nil
+	end
+	return turn
 end
 
 function Match:clockNow(c)
@@ -257,6 +262,16 @@ end
 -- p: matchStart {id, white, black, fen, tc, color, ranked, mode, spectator, clocks?}
 function Match:start(p)
 	local app = self.app
+	if self.id and p.id == self.id and not self.over and p.fen then
+		-- Resync of the game we are in: reset board and clocks only.
+		if p.clocks then
+			self.clocks = { w = tonumber(p.clocks.w) or self.clocks.w, b = tonumber(p.clocks.b) or self.clocks.b }
+			self.stamp = os.clock()
+		end
+		self.view:setPosition(p.fen, nil, false)
+		self.view:setInteractive(self.color)
+		return
+	end
 	self.id = p.id
 	self.spectator = p.spectator and true or false
 	self.color = (not self.spectator) and p.color or nil

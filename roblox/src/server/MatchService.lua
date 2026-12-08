@@ -193,13 +193,15 @@ end
 
 local function settle(match)
 	local aborted = match.reason == "abort"
+	-- Too short to count: no Elo or rewards (anti-farming). Result is still shown.
+	local unrated = aborted or match.ply < Config.Match.minRewardPly
 	local ratings = {}
 	local scoreW = match.result == "1-0" and 1 or (match.result == "0-1" and 0 or 0.5)
 	local function outcome(c)
 		local s = c == "w" and scoreW or 1 - scoreW
 		return s == 1 and "win" or (s == 0 and "loss" or "draw")
 	end
-	if not aborted then
+	if not unrated then
 		local w, b = match.side.w, match.side.b
 		if match.ranked then
 			local nw, dw = Elo.update(w.rating, b.rating, scoreW, w.games)
@@ -218,7 +220,8 @@ local function settle(match)
 						opponent = match.side[OTHER[c]].name, pgn = pgn, mode = match.mode,
 					}, os.time())
 				end)
-				if ok and match.ranked then
+				local pl = Players:GetPlayerByUserId(s.userId)
+				if ok and match.ranked and not (pl and deps.DataService.isTemporary(pl)) then
 					deps.Leaderboard.update(s.userId, profile.rating)
 				end
 				if out then
@@ -236,7 +239,7 @@ local function settle(match)
 		review[i] = match.review[i] or { ply = i, san = match.sans[i], events = {}, threats = {} }
 	end
 	broadcast(match, "matchEnd", { id = match.id, result = match.result, reason = match.reason, ratings = ratings, review = review })
-	if not aborted then
+	if not unrated then
 		for _, c in ipairs({ "w", "b" }) do
 			local s = match.side[c]
 			if s.userId then
@@ -587,6 +590,10 @@ function MatchService.onChallenge(player, p)
 		return
 	end
 	challenges[target.UserId] = challenges[target.UserId] or {}
+	local prev = challenges[target.UserId][player.UserId]
+	if prev and os.clock() - prev.at < 5 then
+		return -- one challenge per 5s per pair: no popup spam
+	end
 	challenges[target.UserId][player.UserId] = { tc = p.tc, at = os.clock() }
 	deps.Net.send(target, "challenge", { from = { userId = player.UserId, name = player.DisplayName }, tc = p.tc })
 end

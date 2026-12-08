@@ -253,6 +253,12 @@ function Progression.puzzleSolved(profile, daily, now)
 	if daily and (d.puzzleDone or d.puzzleFailed) then
 		return { titles = {}, challenges = {}, levelUp = false }
 	end
+	if not daily then
+		d.rushPaid = (d.rushPaid or 0) + 1
+		if d.rushPaid > P.rushPaidPerDay then
+			return { titles = {}, challenges = {}, levelUp = false }
+		end
+	end
 	local out = Progression.applyStats(profile, { puzzles = 1, dailyPuzzle = daily and 1 or 0 }, now)
 	out.levelUp = addXp(profile, P.xpPuzzle) or out.levelUp
 	if daily then

@@ -83,6 +83,15 @@ Puzzles.init({ Net = Net, DataService = DataService, onProfile = onProfile })
 Shop.initReceipts({ DataService = DataService, onGranted = refresh })
 
 -- Actions -----------------------------------------------------------------------------------
+-- Every action waits for the profile to load (no playing at a fake 800 rating meanwhile).
+local rawOn = Net.on
+Net.on = function(kind, fn)
+	rawOn(kind, function(player, p)
+		if DataService.get(player) then
+			return fn(player, p)
+		end
+	end)
+end
 Net.on("queue", Matchmaking.join)
 Net.on("cancelQueue", Matchmaking.leave)
 Net.on("move", MatchService.onMove)
@@ -153,7 +162,10 @@ end)
 local okLobby, Lobby = pcall(require, Server.World.Lobby)
 if okLobby then
 	Lobby.onTableFilled = function(white, black)
-		MatchService.create({ mode = "casual", tc = Config.DefaultTimeControl, white = white, black = black })
+		if not MatchService.create({ mode = "casual", tc = Config.DefaultTimeControl, white = white, black = black }) then
+			Net.toast(white, "Game could not start. Finish your other game, then sit again.")
+			Net.toast(black, "Game could not start. Finish your other game, then sit again.")
+		end
 	end
 	Lobby.onPrompt = function(player, kind)
 		Net.send(player, "openMenu", { menu = kind })

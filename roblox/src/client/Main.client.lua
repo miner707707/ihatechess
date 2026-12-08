@@ -312,6 +312,9 @@ local handlers = {
 		app.show("puzzle")
 	end,
 	puzzleResult = function(p)
+		if app.current ~= "puzzle" then
+			return -- player left the puzzle screen; the Rush timer may still end on the server
+		end
 		app.puzzle:result(p)
 	end,
 	toast = function(p)

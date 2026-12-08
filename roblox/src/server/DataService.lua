@@ -61,6 +61,9 @@ function DataService.load(player)
 		end
 		if not ok then
 			warn("[Data] load " .. userId .. ": " .. tostring(err))
+			if game:GetService("RunService"):IsStudio() then
+				break -- Studio without API access: use a temporary profile now, not after ~14s of retries
+			end
 		end
 		profile = nil
 		if attempt <= D.retries then
@@ -115,9 +118,12 @@ end
 
 function DataService.release(player)
 	local userId = player.UserId
+	local p = profiles[userId]
 	DataService.save(userId, true)
-	profiles[userId] = nil
-	noSave[userId] = nil
+	if profiles[userId] == p then -- they may have rejoined while the save yielded
+		profiles[userId] = nil
+		noSave[userId] = nil
+	end
 end
 
 -- Change a profile whether or not the player is on this server (e.g. a ranked leaver's loss).

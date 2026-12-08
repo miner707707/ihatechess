@@ -188,6 +188,14 @@ return function(t)
 		t.eq(p.daily.puzzleDone, false)
 	end)
 
+	t.test("rush xp stops after the daily cap", function()
+		local p = Progression.newProfile()
+		for _ = 1, P.rushPaidPerDay + 5 do
+			Progression.puzzleSolved(p, false, NOW)
+		end
+		t.eq(p.stats.puzzles, P.rushPaidPerDay)
+	end)
+
 	t.test("game stats are counted for one colour from the review", function()
 		local review = {
 			{ color = "w", label = "Blunder", events = { "BLUNDER" }, evalAfter = 700 },
