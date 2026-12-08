@@ -214,12 +214,13 @@ local function settle(match)
 			local s = match.side[c]
 			if s.userId then
 				local out
+				local r = {
+					result = outcome(c), ranked = match.ranked, ratingDelta = ratings[c] and ratings[c].delta,
+					opponent = match.side[OTHER[c]].name, pgn = pgn, mode = match.mode,
+				}
 				local ok, profile = deps.DataService.update(s.userId, function(p)
-					out = Progression.applyResult(p, {
-						result = outcome(c), ranked = match.ranked, ratingDelta = ratings[c] and ratings[c].delta,
-						opponent = match.side[OTHER[c]].name, pgn = pgn, mode = match.mode,
-					}, os.time())
-				end)
+					out = Progression.applyResult(p, r, os.time())
+				end, r)
 				local pl = Players:GetPlayerByUserId(s.userId)
 				if ok and match.ranked and not (pl and deps.DataService.isTemporary(pl)) then
 					deps.Leaderboard.update(s.userId, profile.rating)

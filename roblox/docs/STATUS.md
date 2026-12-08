@@ -18,11 +18,10 @@ Last updated 2026-12-08. Branch `roblox`. Nothing has been run inside Roblox Stu
 Totals: 69 specs pass, 0 fail, on a Lua 5.1 interpreter (not Luau). All 30 Lua files compile with 0 syntax errors.
 
 ## Reviews done
-- Security review: 3 high and 6 medium findings. Fixed: games under 6 plies pay no Elo or rewards (stops alt-account farming), temporary profiles cannot play ranked or touch the leaderboard, no action works before the profile loads, rush XP capped at 60 solves a day, challenge spam cooldown (5s), rejoin-while-saving race.
+- Security review: 3 high and 6 medium findings. Fixed: games under 6 plies pay no Elo or rewards (stops alt-account farming), temporary profiles cannot play ranked or touch the leaderboard, no action works before the profile loads, rush XP capped at 60 solves a day, challenge spam cooldown (5s), rejoin-while-saving race, and a game result for a player who is on another server is queued and applied on their next join (so leaving cannot dodge a ranked loss).
 - Integration review: 2 bugs and 6 risks. Fixed: stale place file, negative Studio test UserIds rejected, ~14s load delay in Studio, tests slowing every Play, move list wiped on resync, client clock ticking for the bot, "Rush over" popup after Exit, lobby table stuck when a game cannot start.
 
 ## Known gaps (not fixed)
-- A ranked loser who rejoins another server within 60s can dodge the loss (needs a pending-adjustments list).
 - Server shutdown does not settle games in progress.
 - `DataService.save` can overwrite newer data if this server's lock went stale (autosave stalled 6+ minutes).
 - Friend and lobby games pay the same coins/XP as AI games (only very short games are blocked).

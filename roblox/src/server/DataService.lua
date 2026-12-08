@@ -37,6 +37,50 @@ local function lockedByOther(data, now)
 	return data and data.lock and data.lock.jobId ~= game.JobId and now - (data.lock.time or 0) < LOCK_STALE
 end
 
+local function pendingKey(userId)
+	return "pending_" .. tostring(userId)
+end
+
+-- Applies and clears results queued while another server held the profile.
+local function applyPending(userId, profile)
+	local ok, list = pcall(store.RemoveAsync, store, pendingKey(userId))
+	if not ok then
+		warn("[Data] pending " .. userId .. ": " .. tostring(list))
+		return
+	end
+	if type(list) == "table" then
+		for _, r in ipairs(list) do
+			Progression.applyResult(profile, r, os.time())
+		end
+	end
+end
+
+function DataService.init()
+	local ok, s = pcall(DataStoreService.GetDataStore, DataStoreService, D.storeName)
+	store = ok and s or nil -- nil in Studio without API access: everyone plays on temporary profiles
+	task.spawn(function()
+		while true do
+			task.wait(D.autosaveSeconds)
+			for userId in pairs(profiles) do
+				task.spawn(DataService.save, userId, false)
+			end
+		end
+	end)
+	game:BindToClose(function()
+		local pending = 0
+		for userId in pairs(profiles) do
+			pending = pending + 1
+			task.spawn(function()
+				DataService.save(userId, true)
+				pending = pending - 1
+			end)
+		end
+		while pending > 0 do
+			task.wait(0.1)
+		end
+	end)
+end
+
 -- Loads and locks the profile. Returns profile, or nil if the player must be kicked (held elsewhere).
 function DataService.load(player)
 	local userId = player.UserId
@@ -80,6 +124,9 @@ function DataService.load(player)
 	end
 	if player.Parent ~= Players then
 		return nil -- left while loading; the lock expires on its own
+	end
+	if store and not noSave[userId] then
+		applyPending(userId, profile)
 	end
 	Progression.rollover(profile, os.time())
 	profiles[userId] = profile
@@ -127,10 +174,10 @@ function DataService.release(player)
 end
 
 -- Change a profile whether or not the player is on this server (e.g. a ranked leaver's loss).
--- fn(profile) mutates in place. Offline edits are skipped if another live server holds the session.
--- ponytail: that skip can drop a result for someone who rejoined elsewhere within seconds;
--- add a pending-adjustments list in the profile if that ever matters.
-function DataService.update(userId, fn)
+-- fn(profile) mutates in place. If another live server holds the session, the edit cannot be
+-- written; then `pending` (a game result for Progression.applyResult) is queued under its own key
+-- and applied on the player's next load, so leaving and rejoining elsewhere cannot dodge a loss.
+function DataService.update(userId, fn, pending)
 	local live = profiles[userId]
 	if live then
 		fn(live)
@@ -139,10 +186,11 @@ function DataService.update(userId, fn)
 	if not store then
 		return false, nil
 	end
-	local result
+	local result, held
 	local ok = retry(function()
 		store:UpdateAsync(key(userId), function(data)
-			if not data or lockedByOther(data, os.time()) then
+			held = lockedByOther(data, os.time()) and true or false
+			if not data or held then
 				return nil
 			end
 			data = Progression.reconcile(data)
@@ -151,33 +199,19 @@ function DataService.update(userId, fn)
 			return data
 		end)
 	end)
+	if held and pending then
+		retry(function()
+			store:UpdateAsync(pendingKey(userId), function(list)
+				list = type(list) == "table" and list or {}
+				if #list < 20 then
+					table.insert(list, pending)
+				end
+				return list
+			end)
+		end)
+	end
 	return ok and result ~= nil, result
 end
 
-function DataService.init()
-	local ok, s = pcall(DataStoreService.GetDataStore, DataStoreService, D.storeName)
-	store = ok and s or nil -- nil in Studio without API access: everyone plays on temporary profiles
-	task.spawn(function()
-		while true do
-			task.wait(D.autosaveSeconds)
-			for userId in pairs(profiles) do
-				task.spawn(DataService.save, userId, false)
-			end
-		end
-	end)
-	game:BindToClose(function()
-		local pending = 0
-		for userId in pairs(profiles) do
-			pending = pending + 1
-			task.spawn(function()
-				DataService.save(userId, true)
-				pending = pending - 1
-			end)
-		end
-		while pending > 0 do
-			task.wait(0.1)
-		end
-	end)
-end
 
 return DataService
