@@ -9,7 +9,7 @@
 </p>
 
 > **Ihatechess 2.0, the release update.** Follow [@chesshatei on TikTok](https://www.tiktok.com/@chesshatei) for updates.
-> **Premium (Pro) arrives in update 2.1 for a fixed price;** until then every Pro feature is free.
+> **Premium (Pro) arrives in update 2.2 for a fixed price;** until then every Pro feature is free.
 
 # Ihatechess 2.0
 
@@ -137,7 +137,7 @@ review and coach explanations for the game on the board (coaches Pip and Profess
 **Pro** ($4.99 a month or $39.99 a year) adds Chess.com sync, all coaches, reports across your games
 (recurring mistakes, openings, progress, training) and, later, AI conversations with a coach.
 
-* **Early access:** Pro is not on sale yet: Premium arrives in update 2.1 for a fixed price. Until then every
+* **Early access:** Pro is not on sale yet: Premium arrives in update 2.2 for a fixed price. Until then every
   copy has the Pro features (the Pro section says so).
 * A Pro licence is a signed key, checked on your PC (works offline). Paste it in the Pro section.
 * For the developer: `python tools/licence_tool.py keygen <path outside the project>` makes the signing key and

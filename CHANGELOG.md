@@ -3,7 +3,7 @@
 ## 2.0.0: the release update
 
 - **Follow [@chesshatei on TikTok](https://www.tiktok.com/@chesshatei)** for updates.
-- **Coming in 2.1:** Premium (Pro) for a fixed price. Until then every Pro feature is free (early access).
+- **Coming in 2.2:** Premium (Pro) for a fixed price. Until then every Pro feature is free (early access).
 
 - **Chess.com games (unofficial):** sync your public game history by username (no password), saved on your PC
   and available offline; open any game for analysis. Lichess can be added later as another game source.
