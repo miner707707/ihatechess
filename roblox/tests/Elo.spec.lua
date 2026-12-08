@@ -36,9 +36,10 @@ return function(t)
 	end)
 
 	t.test("rating never drops below the floor", function()
-		local new, delta = Elo.update(Config.Rating.floor, 2000, 0, 50)
-		t.eq(new, Config.Rating.floor)
-		t.eq(delta, 0)
+		local f = Config.Rating.floor
+		local new, delta = Elo.update(f + 5, f + 5, 0, 50)
+		t.eq(new, f)
+		t.eq(delta, -5)
 	end)
 
 	t.test("rank names by rating", function()
