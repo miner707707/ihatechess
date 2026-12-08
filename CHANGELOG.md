@@ -2,7 +2,7 @@
 
 ## 2.0.0: the release update
 
-- **Follow [@chesshatei on TikTok](https://www.tiktok.com/@chesshatei)** for updates.
+- **Follow [@amaurycw on TikTok](https://www.tiktok.com/@amaurycw)** for updates.
 - **Coming in 2.2:** Premium (Pro) for a fixed price. Until then every Pro feature is free (early access).
 
 - **Chess.com games (unofficial):** sync your public game history by username (no password), saved on your PC

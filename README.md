@@ -5,10 +5,10 @@
   <a href="https://miner707707.github.io/ihatechess/play/"><b>Play in browser</b></a> &nbsp;&middot;&nbsp;
   <a href="https://miner707707.github.io/ihatechess/">Website</a> &nbsp;&middot;&nbsp;
   <a href="CREDITS.md">Credits</a> &nbsp;&middot;&nbsp;
-  <a href="https://www.tiktok.com/@chesshatei"><b>TikTok @chesshatei</b></a>
+  <a href="https://www.tiktok.com/@amaurycw"><b>TikTok @amaurycw</b></a>
 </p>
 
-> **Ihatechess 2.0, the release update.** Follow [@chesshatei on TikTok](https://www.tiktok.com/@chesshatei) for updates.
+> **Ihatechess 2.0, the release update.** Follow [@amaurycw on TikTok](https://www.tiktok.com/@amaurycw) for updates.
 > **Premium (Pro) arrives in update 2.2 for a fixed price;** until then every Pro feature is free.
 
 # Ihatechess 2.0
