@@ -60,7 +60,7 @@ function BoardView.new(parent, opts)
 	self.last = nil
 	self.selected = nil
 
-	self.frame = Kit.frame(parent, { Name = "Board", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Kit.C.panel2 })
+	self.frame = Kit.frame(parent, { Name = "Board", Size = UDim2.fromScale(1, 1), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), BackgroundColor3 = Kit.C.panel2 })
 	Kit.new("UIAspectRatioConstraint", { AspectRatio = 1, Parent = self.frame })
 	Kit.corner(self.frame, 6)
 	self.scale = Kit.new("UIScale", { Parent = self.frame })
@@ -208,8 +208,10 @@ local function fadeOut(g, pop)
 	end)
 end
 
--- Show fen. last = {from=, to=} for the highlight; animate glides moved pieces and fades captures.
+-- Show fen. last = {from=, to=} for the highlight; animate (true or glide seconds) glides moved
+-- pieces and fades captures.
 function BoardView:setPosition(fen, last, animate)
+	local glide = type(animate) == "number" and animate or GLIDE
 	self.fen = fen
 	self.last = last
 	self.selected = nil
@@ -259,7 +261,7 @@ function BoardView:setPosition(fen, last, animate)
 			l = table.remove(strays, best).l
 			l.gui.ZIndex = 2
 			if animate then
-				Kit.tween(l.gui, GLIDE, { Position = self:pos(sq) })
+				Kit.tween(l.gui, glide, { Position = self:pos(sq) })
 			else
 				l.gui.Position = self:pos(sq)
 			end

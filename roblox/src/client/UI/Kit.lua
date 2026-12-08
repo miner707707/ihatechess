@@ -90,7 +90,7 @@ function Kit.list(parent, horizontal, gap, align)
 		Padding = UDim.new(0, gap or 8),
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		HorizontalAlignment = align or Enum.HorizontalAlignment.Left,
-		VerticalAlignment = Enum.VerticalAlignment.Center,
+		VerticalAlignment = horizontal and Enum.VerticalAlignment.Center or Enum.VerticalAlignment.Top,
 		Parent = parent,
 	})
 end

@@ -94,7 +94,7 @@ function Fx:banner(eventId, slow)
 end
 
 function Fx:shake(amount)
-	local target = self.app.stage
+	local target = self.stage or self.app.stage -- Replay points self.stage at its overlay
 	if not amount or amount <= 0 or self.shaking or not target or not self:on("shake") then
 		return
 	end
