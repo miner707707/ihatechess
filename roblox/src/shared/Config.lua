@@ -173,14 +173,14 @@ Config.UI = {
 	fontDisplay = "Bangers", -- Enum.Font name; Anton is not a Roblox font
 	fontBody = "GothamMedium",
 	colors = {
-		bg = "#12100E",
-		panel = "#1D1916",
-		panel2 = "#272220",
-		ink = "#F3E3BF",
-		muted = "#A89A85",
-		accent = "#8A5A2B",
-		red = "#A4161A",
-		good = "#81B64C",
+		bg = "#101011",
+		panel = "#19191C",
+		panel2 = "#232327",
+		ink = "#F5EFDF",
+		muted = "#8E8C88",
+		accent = "#BC8B52", -- premium accent
+		red = "#FF4545", -- primary accent (PLAY, danger)
+		good = "#86BB59",
 	},
 }
 

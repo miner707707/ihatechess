@@ -71,7 +71,7 @@ function Match.new(app)
 			end },
 		})
 	end, { Size = UDim2.new(0.5, -4, 1, 0), LayoutOrder = 2 })
-	self.leaveBtn = Kit.button(self.actions, "◀ Leave", "ghost", function()
+	self.leaveBtn = Kit.button(self.actions, "< Leave", "ghost", function()
 		app.send("leaveMatch")
 		app.show("home")
 	end, { Size = UDim2.new(1, 0, 1, 0), LayoutOrder = 3 })
@@ -114,10 +114,13 @@ function Match:layout()
 	local col = CARD_H + gap
 	local b, x, y, sx, sy, sw, sh
 	if W >= H * 1.15 then -- landscape: board column left, panel right
-		b = math.min(H - 2 * pad - 2 * col, W * 0.62)
-		x, y = pad, math.max(pad, (H - b - 2 * col) / 2)
-		sx, sy = x + b + pad, pad
-		sw, sh = W - b - 3 * pad - 60, H - 2 * pad
+		-- Board is the focus: as big as the height allows, centred, compact 260px side panel.
+		local side = 260
+		b = math.min(H - 2 * pad - 2 * col, W - 3 * pad - side - 60)
+		x = pad + math.max(0, (W - 3 * pad - side - 60 - b) / 2)
+		y = math.max(pad, (H - b - 2 * col) / 2)
+		sx, sy = x + b + pad, y
+		sw, sh = side, b + 2 * col
 	else -- portrait: stacked, panel below
 		b = math.min(W - 2 * pad, H - 2 * pad - 2 * col - 170)
 		x, y = (W - b) / 2, pad
@@ -297,7 +300,7 @@ function Match:start(p)
 		local who = self.players[c]
 		local card = self:cardFor(c)
 		local rank = Kit.rank(who.rating or 0)
-		card.name.Text = (c == "w" and "♔ " or "♚ ") .. tostring(who.name)
+		card.name.Text = tostring(who.name)
 		local sub = who.rating and ('<font color="' .. rank.color .. '">' .. tostring(who.rating) .. "</font>") or ""
 		if who.title and who.title ~= "" then
 			sub = sub .. "  " .. Kit.titleName(who.title)

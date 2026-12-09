@@ -4,6 +4,10 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local GuiService = game:GetService("GuiService")
 
 local player = Players.LocalPlayer
+-- The default player list covers the side panel; the game shows players itself.
+pcall(function()
+	game:GetService("StarterGui"):SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)
+end)
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local UI = script.Parent:WaitForChild("UI")
@@ -141,7 +145,7 @@ local chipName = Kit.text(chip, player.DisplayName, { Size = UDim2.new(1, -60, 0
 local chipRank = Kit.text(chip, "", { Size = UDim2.new(1, -60, 0, 14), Position = UDim2.fromOffset(54, 23), Font = Kit.Bold, TextXAlignment = Enum.TextXAlignment.Left, RichText = true }, 14)
 local chipTitle = Kit.text(chip, "", { Size = UDim2.new(1, -60, 0, 12), Position = UDim2.fromOffset(54, 37), TextColor3 = Kit.C.muted, TextXAlignment = Enum.TextXAlignment.Left }, 12)
 
-local menuToggle = Kit.button(top, "✕", "ghost", nil, { Size = UDim2.fromOffset(52, 52), LayoutOrder = 5 })
+local menuToggle = Kit.button(top, "X", "ghost", nil, { Size = UDim2.fromOffset(52, 52), LayoutOrder = 5 })
 
 task.spawn(function()
 	local ok, img = pcall(function()
@@ -264,7 +268,7 @@ function app.show(name)
 	app.puzzle.frame.Visible = name == "puzzle"
 	top.Visible = name == "home" or name == "lobby"
 	root.BackgroundTransparency = (name == "lobby") and 1 or 0
-	menuToggle.Text = (name == "lobby") and "☰" or "✕"
+	menuToggle.Text = (name == "lobby") and "=" or "X"
 	menuToggle.Visible = name == "home" or name == "lobby"
 	layout()
 end

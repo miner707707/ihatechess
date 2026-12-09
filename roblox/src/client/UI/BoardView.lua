@@ -16,7 +16,6 @@ end
 
 -- Filled glyphs for both colours; white ones get a cream fill + ink stroke. U+FE0E keeps the
 -- pawn from turning into an emoji on some platforms.
-local GLYPH = { K = "♚", Q = "♛", R = "♜", B = "♝", N = "♞", P = "♟\239\184\142" }
 local GLIDE = 0.12
 local DRAG_PX = 6
 
@@ -167,6 +166,49 @@ function BoardView:setPieceSet(set)
 	end
 end
 
+-- Pieces drawn from GUI frames: no uploaded images and no font glyphs (Roblox fonts show chess
+-- glyphs as crossed boxes). Each shape is {x, y, w, h, corner (0..0.5 of width), rotation}.
+local BASE = { 0.2, 0.8, 0.6, 0.12, 0.25 }
+local SHAPES = {
+	P = { BASE, { 0.36, 0.5, 0.28, 0.32, 0.15 }, { 0.32, 0.2, 0.36, 0.36, 0.5 } },
+	R = { BASE, { 0.29, 0.38, 0.42, 0.44, 0.05 }, { 0.22, 0.24, 0.56, 0.16, 0.08 },
+		{ 0.22, 0.12, 0.14, 0.14, 0.1 }, { 0.43, 0.12, 0.14, 0.14, 0.1 }, { 0.64, 0.12, 0.14, 0.14, 0.1 } },
+	B = { BASE, { 0.34, 0.66, 0.32, 0.16, 0.1 }, { 0.32, 0.24, 0.36, 0.46, 0.5 }, { 0.44, 0.1, 0.12, 0.12, 0.5 },
+		{ 0.47, 0.32, 0.06, 0.2, 0.5, 35 } },
+	N = { BASE, { 0.36, 0.42, 0.32, 0.4, 0.1 }, { 0.2, 0.26, 0.5, 0.22, 0.4, -25 }, { 0.5, 0.14, 0.12, 0.18, 0.3, 15 },
+		{ 0.52, 0.22, 0.22, 0.28, 0.2 } },
+	Q = { BASE, { 0.3, 0.42, 0.4, 0.4, 0.1 }, { 0.2, 0.3, 0.6, 0.14, 0.1 }, { 0.18, 0.16, 0.12, 0.12, 0.5 },
+		{ 0.34, 0.1, 0.12, 0.12, 0.5 }, { 0.5, 0.08, 0.12, 0.12, 0.5 }, { 0.66, 0.1, 0.12, 0.12, 0.5 },
+		{ 0.78, 0.16, 0.12, 0.12, 0.5 } },
+	K = { BASE, { 0.3, 0.4, 0.4, 0.42, 0.1 }, { 0.24, 0.3, 0.52, 0.12, 0.2 }, { 0.46, 0.04, 0.08, 0.26, 0.1 },
+		{ 0.37, 0.1, 0.26, 0.07, 0.1 } },
+}
+
+local function drawPiece(code)
+	local white = string.sub(code, 1, 1) == "w"
+	local fill = white and Color3.fromRGB(245, 239, 223) or Color3.fromRGB(34, 32, 36)
+	local line = white and Color3.fromRGB(30, 28, 30) or Color3.fromRGB(200, 196, 186)
+	local g = Kit.new("Frame", { BackgroundTransparency = 1 })
+	local function layer(dx, dy, color, z, stroke)
+		for _, r in ipairs(SHAPES[string.sub(code, 2, 2)] or SHAPES.P) do
+			local f = Kit.new("Frame", {
+				BackgroundColor3 = color, BorderSizePixel = 0, ZIndex = z, Rotation = r[6] or 0,
+				Position = UDim2.fromScale(r[1] + dx, r[2] + dy), Size = UDim2.fromScale(r[3], r[4]), Parent = g,
+			})
+			Kit.new("UICorner", { CornerRadius = UDim.new(r[5], 0), Parent = f })
+			if stroke then
+				Kit.new("UIStroke", { Color = line, Thickness = 1.5, Parent = f })
+			end
+		end
+	end
+	layer(0.03, 0.04, Color3.new(0, 0, 0), 1, false) -- soft shadow
+	for _, f in ipairs(g:GetChildren()) do
+		f.BackgroundTransparency = 0.7
+	end
+	layer(0, 0, fill, 2, true)
+	return g
+end
+
 function BoardView:makePiece(code)
 	local set = self.pieceSet and Assets.Pieces[self.pieceSet]
 	local id = set and set[code] or ""
@@ -174,16 +216,7 @@ function BoardView:makePiece(code)
 	if id ~= "" then
 		g = Kit.new("ImageLabel", { Image = id, BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Fit })
 	else
-		local white = string.sub(code, 1, 1) == "w"
-		g = Kit.new("TextLabel", {
-			Text = GLYPH[string.sub(code, 2, 2)],
-			BackgroundTransparency = 1,
-			TextScaled = true,
-			Font = Enum.Font.SourceSans,
-			TextColor3 = white and Kit.C.white or Kit.C.inkDark,
-		})
-		Kit.new("UIStroke", { Color = white and Kit.C.inkDark or Kit.C.white, Thickness = white and 1.6 or 0.8, Transparency = white and 0 or 0.55, Parent = g })
-		Kit.new("UIPadding", { PaddingTop = UDim.new(0.04, 0), PaddingBottom = UDim.new(0.02, 0), Parent = g })
+		g = drawPiece(code)
 	end
 	g.Name = code
 	g.Size = UDim2.fromScale(0.125, 0.125)
@@ -193,11 +226,13 @@ end
 
 local function fadeOut(g, pop)
 	local props = { Size = UDim2.fromScale(pop and 0.16 or 0.1, pop and 0.16 or 0.1) }
-	if g:IsA("TextLabel") then
-		props.TextTransparency = 1
-		local s = g:FindFirstChildOfClass("UIStroke")
-		if s then
-			Kit.tween(s, 0.18, { Transparency = 1 })
+	if g:IsA("Frame") then
+		for _, d in ipairs(g:GetDescendants()) do
+			if d:IsA("Frame") then
+				Kit.tween(d, 0.18, { BackgroundTransparency = 1 })
+			elseif d:IsA("UIStroke") then
+				Kit.tween(d, 0.18, { Transparency = 1 })
+			end
 		end
 	else
 		props.ImageTransparency = 1
@@ -376,10 +411,13 @@ function BoardView:promoPicker(from, to)
 	Kit.pad(box, 8)
 	Kit.list(box, true, 8, Enum.HorizontalAlignment.Center)
 	for _, p in ipairs({ "q", "r", "b", "n" }) do
-		local b = Kit.button(box, GLYPH[string.upper(p)], "ghost", function()
+		local b = Kit.button(box, "", "ghost", function()
 			box:Destroy()
 			self:send(from, to, p)
-		end, { Size = UDim2.new(0.22, 0, 1, 0), Font = Enum.Font.SourceSans, ZIndex = 11 })
+		end, { Size = UDim2.new(0.22, 0, 1, 0), ZIndex = 11 })
+		local icon = drawPiece(((self.myColor or "w") == "b" and "b" or "w") .. string.upper(p))
+		icon.Size = UDim2.fromScale(1, 1)
+		icon.Parent = b
 		b.TextColor3 = self.myColor == "w" and Kit.C.white or Kit.C.ink
 	end
 end

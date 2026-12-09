@@ -21,7 +21,7 @@ function Puzzle.new(app)
 	local head = Kit.frame(f, { Size = UDim2.new(1, 0, 0, HEAD_H) })
 	Kit.new("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12), Parent = head })
 	Kit.list(head, true, 12)
-	Kit.button(head, "◀  Exit", "ghost", function()
+	Kit.button(head, "<  Exit", "ghost", function()
 		app.show("home")
 	end, { Size = UDim2.fromOffset(110, 48), LayoutOrder = 1 })
 	self.title = Kit.text(head, "", { Size = UDim2.new(0.5, -60, 0, 40), Font = Kit.Display, TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = 2 }, 36)
@@ -129,12 +129,12 @@ function Puzzle:result(p)
 	if p.correct then
 		self:flash(Kit.C.good)
 		app.fx:sound("move")
-		self.status.Text = '<font color="#81B64C">✓ Correct</font>' .. (p.finished and "" or " · keep going")
+		self.status.Text = '<font color="#81B64C">+ Correct</font>' .. (p.finished and "" or " · keep going")
 	else
 		self:flash(Kit.C.red)
 		app.fx:sound("blunder")
 		app.fx:shake(0.3)
-		self.status.Text = '<font color="#E2675C">✗ Not the move</font>'
+		self.status.Text = '<font color="#E2675C">X Not the move</font>'
 	end
 	self.fen = p.fen or self.fen
 	self.view:setPosition(self.fen, Fx.squares(p.uci), true)

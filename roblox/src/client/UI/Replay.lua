@@ -108,8 +108,8 @@ function Replay.play(app, data)
 		clean = true
 		place()
 	end, { Size = UDim2.fromOffset(120, 48), LayoutOrder = 2 })
-	Kit.button(chrome, "↺ Again", "primary", play, { Size = UDim2.fromOffset(120, 48), LayoutOrder = 3 })
-	Kit.button(chrome, "✕", "ghost", close, { Size = UDim2.fromOffset(52, 48), LayoutOrder = 4 })
+	Kit.button(chrome, "<< Again", "primary", play, { Size = UDim2.fromOffset(120, 48), LayoutOrder = 3 })
+	Kit.button(chrome, "X", "ghost", close, { Size = UDim2.fromOffset(52, 48), LayoutOrder = 4 })
 	-- Faint corner button brings the UI back after "Hide UI".
 	local show = Kit.button(ov, "👁", nil, function()
 		clean = false

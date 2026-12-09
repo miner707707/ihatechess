@@ -13,7 +13,7 @@ Menu.__index = Menu
 local TC_ORDER = { "bullet", "blitz", "rapid" }
 local KIND_NAMES = { board = "Boards", pieces = "Pieces", mateFx = "Checkmate Effects", frame = "Avatar Frames", sounds = "Sound Packs" }
 local KIND_ORDER = { "board", "pieces", "mateFx", "frame", "sounds" }
-local KIND_ICON = { pieces = "♞", mateFx = "🎉", frame = "🖼️", sounds = "🔊" }
+local KIND_ICON = { pieces = "N", mateFx = "🎉", frame = "🖼️", sounds = "🔊" }
 local SETTING_ROWS = {
 	{ "banners", "Event banners + particles" },
 	{ "emoji", "Emoji over pieces" },
@@ -88,6 +88,23 @@ end
 function Menu:buildHome()
 	local app = self.app
 	local col = column(self.home, 620)
+
+	-- Brand header: big logo text + a rotating tagline.
+	local brand = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 104), LayoutOrder = 0, Parent = col })
+	Kit.text(brand, "IHATECHESS", { Size = UDim2.new(1, 0, 0, 70), Font = Kit.Display, TextColor3 = Kit.C.red }, 68)
+	local tag = Kit.text(brand, "", { Size = UDim2.new(1, 0, 0, 26), Position = UDim2.fromOffset(0, 72), TextColor3 = Kit.C.muted }, 18)
+	local lines = {
+		"Chess. But emotionally damaging.", "Your opponent isn't ready. Neither are you.",
+		"Make moves. Make mistakes. Make enemies.", "One bad move away from uninstalling.", "Welcome to your villain arc.",
+	}
+	task.spawn(function()
+		local i = math.random(#lines)
+		while tag.Parent do
+			tag.Text = lines[i]
+			i = i % #lines + 1
+			task.wait(6)
+		end
+	end)
 
 	local play = card(col, 1)
 	Kit.list(play, false, 10)
@@ -175,7 +192,7 @@ function Menu:open(name)
 	local head = Kit.frame(self.pageHost, { Size = UDim2.new(1, 0, 0, 64), BackgroundColor3 = Kit.C.panel })
 	Kit.new("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12), Parent = head })
 	Kit.list(head, true, 12)
-	Kit.button(head, "◀  Back", "ghost", function()
+	Kit.button(head, "<  Back", "ghost", function()
 		self:close()
 	end, { Size = UDim2.fromOffset(120, 48) })
 	self.pageTitle = Kit.text(head, "", { Size = UDim2.new(1, -140, 0, 40), Font = Kit.Display, TextXAlignment = Enum.TextXAlignment.Left }, 36)
@@ -379,7 +396,7 @@ local function preview(parent, item)
 			Kit.frame(box, { Size = UDim2.fromScale(0.5, 0.5), Position = UDim2.fromScale((i % 2) * 0.5, math.floor(i / 2) * 0.5), BackgroundColor3 = Kit.hex(light and b.light or b.dark) })
 		end
 	else
-		local icon = KIND_ICON[item.kind] or "★"
+		local icon = KIND_ICON[item.kind] or "*"
 		if item.id == "mate_fire" then
 			icon = "🔥"
 		end
@@ -477,7 +494,7 @@ function Menu:queue(p)
 	Kit.corner(ring, 75)
 	local st = Kit.stroke(ring, Kit.C.red, 8)
 	local grad = Kit.new("UIGradient", { Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.5, 0.2), NumberSequenceKeypoint.new(1, 1) }), Parent = st })
-	Kit.text(ring, "♚", { Size = UDim2.fromScale(0.6, 0.6), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Font = Enum.Font.SourceSans }, 80)
+	Kit.text(ring, "K", { Size = UDim2.fromScale(0.6, 0.6), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Font = Enum.Font.SourceSans }, 80)
 	local title = Kit.text(q, "SEARCHING", { Size = UDim2.new(0.9, 0, 0, 56), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.38, 96), Font = Kit.Display }, 52)
 	local mode = p.mode or self.mode
 	local sub = Kit.text(q, (mode == "ranked" and "Ranked" or "Casual") .. " · " .. tcLabel(p.tc or self.tc), { Size = UDim2.new(0.9, 0, 0, 28), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.38, 156), TextColor3 = Kit.C.muted }, 22)

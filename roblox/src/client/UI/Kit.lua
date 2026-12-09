@@ -37,11 +37,11 @@ Kit.C.lastMove = Kit.hex("#F6F669")
 Kit.Grades = {
 	Brilliant = { color = Kit.hex("#1BA7A0"), glyph = "!!" },
 	Great = { color = Kit.hex("#5B87B0"), glyph = "!" },
-	Best = { color = Kit.hex("#5E9B45"), glyph = "★" },
-	Excellent = { color = Kit.hex("#7DAF4E"), glyph = "✓" },
-	Good = { color = Kit.hex("#788F5C"), glyph = "✓" },
+	Best = { color = Kit.hex("#5E9B45"), glyph = "*" },
+	Excellent = { color = Kit.hex("#7DAF4E"), glyph = "+" },
+	Good = { color = Kit.hex("#788F5C"), glyph = "+" },
 	Book = { color = Kit.hex("#A8855F"), glyph = "📖" },
-	Forced = { color = Kit.hex("#8EA98A"), glyph = "→" },
+	Forced = { color = Kit.hex("#8EA98A"), glyph = ">" },
 	Inaccuracy = { color = Kit.hex("#EDB83D"), glyph = "?!" },
 	Mistake = { color = Kit.hex("#E8892B"), glyph = "?" },
 	Blunder = { color = Kit.hex("#C9342F"), glyph = "??" },
@@ -146,6 +146,7 @@ function Kit.button(parent, label, style, onClick, props)
 		bg = Kit.C.accent
 	elseif style == "danger" then
 		bg = Kit.C.red
+		fg = Color3.new(1, 1, 1) -- white on #FF4545: readable PLAY button
 	elseif style == "good" then
 		bg = Kit.C.good
 		fg = Kit.C.inkDark

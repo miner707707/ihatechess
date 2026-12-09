@@ -1484,14 +1484,14 @@ Config.UI = {
 	fontDisplay = "Bangers", -- Enum.Font name; Anton is not a Roblox font
 	fontBody = "GothamMedium",
 	colors = {
-		bg = "#12100E",
-		panel = "#1D1916",
-		panel2 = "#272220",
-		ink = "#F3E3BF",
-		muted = "#A89A85",
-		accent = "#8A5A2B",
-		red = "#A4161A",
-		good = "#81B64C",
+		bg = "#101011",
+		panel = "#19191C",
+		panel2 = "#232327",
+		ink = "#F5EFDF",
+		muted = "#8E8C88",
+		accent = "#BC8B52", -- premium accent
+		red = "#FF4545", -- primary accent (PLAY, danger)
+		good = "#86BB59",
 	},
 }
 
@@ -5461,6 +5461,10 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local GuiService = game:GetService("GuiService")
 
 local player = Players.LocalPlayer
+-- The default player list covers the side panel; the game shows players itself.
+pcall(function()
+	game:GetService("StarterGui"):SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)
+end)
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local UI = script.Parent:WaitForChild("UI")
@@ -5598,7 +5602,7 @@ local chipName = Kit.text(chip, player.DisplayName, { Size = UDim2.new(1, -60, 0
 local chipRank = Kit.text(chip, "", { Size = UDim2.new(1, -60, 0, 14), Position = UDim2.fromOffset(54, 23), Font = Kit.Bold, TextXAlignment = Enum.TextXAlignment.Left, RichText = true }, 14)
 local chipTitle = Kit.text(chip, "", { Size = UDim2.new(1, -60, 0, 12), Position = UDim2.fromOffset(54, 37), TextColor3 = Kit.C.muted, TextXAlignment = Enum.TextXAlignment.Left }, 12)
 
-local menuToggle = Kit.button(top, "✕", "ghost", nil, { Size = UDim2.fromOffset(52, 52), LayoutOrder = 5 })
+local menuToggle = Kit.button(top, "X", "ghost", nil, { Size = UDim2.fromOffset(52, 52), LayoutOrder = 5 })
 
 task.spawn(function()
 	local ok, img = pcall(function()
@@ -5721,7 +5725,7 @@ function app.show(name)
 	app.puzzle.frame.Visible = name == "puzzle"
 	top.Visible = name == "home" or name == "lobby"
 	root.BackgroundTransparency = (name == "lobby") and 1 or 0
-	menuToggle.Text = (name == "lobby") and "☰" or "✕"
+	menuToggle.Text = (name == "lobby") and "=" or "X"
 	menuToggle.Visible = name == "home" or name == "lobby"
 	layout()
 end
@@ -5826,7 +5830,6 @@ end
 
 -- Filled glyphs for both colours; white ones get a cream fill + ink stroke. U+FE0E keeps the
 -- pawn from turning into an emoji on some platforms.
-local GLYPH = { K = "♚", Q = "♛", R = "♜", B = "♝", N = "♞", P = "♟\239\184\142" }
 local GLIDE = 0.12
 local DRAG_PX = 6
 
@@ -5977,6 +5980,49 @@ function BoardView:setPieceSet(set)
 	end
 end
 
+-- Pieces drawn from GUI frames: no uploaded images and no font glyphs (Roblox fonts show chess
+-- glyphs as crossed boxes). Each shape is {x, y, w, h, corner (0..0.5 of width), rotation}.
+local BASE = { 0.2, 0.8, 0.6, 0.12, 0.25 }
+local SHAPES = {
+	P = { BASE, { 0.36, 0.5, 0.28, 0.32, 0.15 }, { 0.32, 0.2, 0.36, 0.36, 0.5 } },
+	R = { BASE, { 0.29, 0.38, 0.42, 0.44, 0.05 }, { 0.22, 0.24, 0.56, 0.16, 0.08 },
+		{ 0.22, 0.12, 0.14, 0.14, 0.1 }, { 0.43, 0.12, 0.14, 0.14, 0.1 }, { 0.64, 0.12, 0.14, 0.14, 0.1 } },
+	B = { BASE, { 0.34, 0.66, 0.32, 0.16, 0.1 }, { 0.32, 0.24, 0.36, 0.46, 0.5 }, { 0.44, 0.1, 0.12, 0.12, 0.5 },
+		{ 0.47, 0.32, 0.06, 0.2, 0.5, 35 } },
+	N = { BASE, { 0.36, 0.42, 0.32, 0.4, 0.1 }, { 0.2, 0.26, 0.5, 0.22, 0.4, -25 }, { 0.5, 0.14, 0.12, 0.18, 0.3, 15 },
+		{ 0.52, 0.22, 0.22, 0.28, 0.2 } },
+	Q = { BASE, { 0.3, 0.42, 0.4, 0.4, 0.1 }, { 0.2, 0.3, 0.6, 0.14, 0.1 }, { 0.18, 0.16, 0.12, 0.12, 0.5 },
+		{ 0.34, 0.1, 0.12, 0.12, 0.5 }, { 0.5, 0.08, 0.12, 0.12, 0.5 }, { 0.66, 0.1, 0.12, 0.12, 0.5 },
+		{ 0.78, 0.16, 0.12, 0.12, 0.5 } },
+	K = { BASE, { 0.3, 0.4, 0.4, 0.42, 0.1 }, { 0.24, 0.3, 0.52, 0.12, 0.2 }, { 0.46, 0.04, 0.08, 0.26, 0.1 },
+		{ 0.37, 0.1, 0.26, 0.07, 0.1 } },
+}
+
+local function drawPiece(code)
+	local white = string.sub(code, 1, 1) == "w"
+	local fill = white and Color3.fromRGB(245, 239, 223) or Color3.fromRGB(34, 32, 36)
+	local line = white and Color3.fromRGB(30, 28, 30) or Color3.fromRGB(200, 196, 186)
+	local g = Kit.new("Frame", { BackgroundTransparency = 1 })
+	local function layer(dx, dy, color, z, stroke)
+		for _, r in ipairs(SHAPES[string.sub(code, 2, 2)] or SHAPES.P) do
+			local f = Kit.new("Frame", {
+				BackgroundColor3 = color, BorderSizePixel = 0, ZIndex = z, Rotation = r[6] or 0,
+				Position = UDim2.fromScale(r[1] + dx, r[2] + dy), Size = UDim2.fromScale(r[3], r[4]), Parent = g,
+			})
+			Kit.new("UICorner", { CornerRadius = UDim.new(r[5], 0), Parent = f })
+			if stroke then
+				Kit.new("UIStroke", { Color = line, Thickness = 1.5, Parent = f })
+			end
+		end
+	end
+	layer(0.03, 0.04, Color3.new(0, 0, 0), 1, false) -- soft shadow
+	for _, f in ipairs(g:GetChildren()) do
+		f.BackgroundTransparency = 0.7
+	end
+	layer(0, 0, fill, 2, true)
+	return g
+end
+
 function BoardView:makePiece(code)
 	local set = self.pieceSet and Assets.Pieces[self.pieceSet]
 	local id = set and set[code] or ""
@@ -5984,16 +6030,7 @@ function BoardView:makePiece(code)
 	if id ~= "" then
 		g = Kit.new("ImageLabel", { Image = id, BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Fit })
 	else
-		local white = string.sub(code, 1, 1) == "w"
-		g = Kit.new("TextLabel", {
-			Text = GLYPH[string.sub(code, 2, 2)],
-			BackgroundTransparency = 1,
-			TextScaled = true,
-			Font = Enum.Font.SourceSans,
-			TextColor3 = white and Kit.C.white or Kit.C.inkDark,
-		})
-		Kit.new("UIStroke", { Color = white and Kit.C.inkDark or Kit.C.white, Thickness = white and 1.6 or 0.8, Transparency = white and 0 or 0.55, Parent = g })
-		Kit.new("UIPadding", { PaddingTop = UDim.new(0.04, 0), PaddingBottom = UDim.new(0.02, 0), Parent = g })
+		g = drawPiece(code)
 	end
 	g.Name = code
 	g.Size = UDim2.fromScale(0.125, 0.125)
@@ -6003,11 +6040,13 @@ end
 
 local function fadeOut(g, pop)
 	local props = { Size = UDim2.fromScale(pop and 0.16 or 0.1, pop and 0.16 or 0.1) }
-	if g:IsA("TextLabel") then
-		props.TextTransparency = 1
-		local s = g:FindFirstChildOfClass("UIStroke")
-		if s then
-			Kit.tween(s, 0.18, { Transparency = 1 })
+	if g:IsA("Frame") then
+		for _, d in ipairs(g:GetDescendants()) do
+			if d:IsA("Frame") then
+				Kit.tween(d, 0.18, { BackgroundTransparency = 1 })
+			elseif d:IsA("UIStroke") then
+				Kit.tween(d, 0.18, { Transparency = 1 })
+			end
 		end
 	else
 		props.ImageTransparency = 1
@@ -6186,10 +6225,13 @@ function BoardView:promoPicker(from, to)
 	Kit.pad(box, 8)
 	Kit.list(box, true, 8, Enum.HorizontalAlignment.Center)
 	for _, p in ipairs({ "q", "r", "b", "n" }) do
-		local b = Kit.button(box, GLYPH[string.upper(p)], "ghost", function()
+		local b = Kit.button(box, "", "ghost", function()
 			box:Destroy()
 			self:send(from, to, p)
-		end, { Size = UDim2.new(0.22, 0, 1, 0), Font = Enum.Font.SourceSans, ZIndex = 11 })
+		end, { Size = UDim2.new(0.22, 0, 1, 0), ZIndex = 11 })
+		local icon = drawPiece(((self.myColor or "w") == "b" and "b" or "w") .. string.upper(p))
+		icon.Size = UDim2.fromScale(1, 1)
+		icon.Parent = b
 		b.TextColor3 = self.myColor == "w" and Kit.C.white or Kit.C.ink
 	end
 end
@@ -6341,11 +6383,11 @@ Kit.C.lastMove = Kit.hex("#F6F669")
 Kit.Grades = {
 	Brilliant = { color = Kit.hex("#1BA7A0"), glyph = "!!" },
 	Great = { color = Kit.hex("#5B87B0"), glyph = "!" },
-	Best = { color = Kit.hex("#5E9B45"), glyph = "★" },
-	Excellent = { color = Kit.hex("#7DAF4E"), glyph = "✓" },
-	Good = { color = Kit.hex("#788F5C"), glyph = "✓" },
+	Best = { color = Kit.hex("#5E9B45"), glyph = "*" },
+	Excellent = { color = Kit.hex("#7DAF4E"), glyph = "+" },
+	Good = { color = Kit.hex("#788F5C"), glyph = "+" },
 	Book = { color = Kit.hex("#A8855F"), glyph = "📖" },
-	Forced = { color = Kit.hex("#8EA98A"), glyph = "→" },
+	Forced = { color = Kit.hex("#8EA98A"), glyph = ">" },
 	Inaccuracy = { color = Kit.hex("#EDB83D"), glyph = "?!" },
 	Mistake = { color = Kit.hex("#E8892B"), glyph = "?" },
 	Blunder = { color = Kit.hex("#C9342F"), glyph = "??" },
@@ -6450,6 +6492,7 @@ function Kit.button(parent, label, style, onClick, props)
 		bg = Kit.C.accent
 	elseif style == "danger" then
 		bg = Kit.C.red
+		fg = Color3.new(1, 1, 1) -- white on #FF4545: readable PLAY button
 	elseif style == "good" then
 		bg = Kit.C.good
 		fg = Kit.C.inkDark
@@ -6637,7 +6680,7 @@ function Match.new(app)
 			end },
 		})
 	end, { Size = UDim2.new(0.5, -4, 1, 0), LayoutOrder = 2 })
-	self.leaveBtn = Kit.button(self.actions, "◀ Leave", "ghost", function()
+	self.leaveBtn = Kit.button(self.actions, "< Leave", "ghost", function()
 		app.send("leaveMatch")
 		app.show("home")
 	end, { Size = UDim2.new(1, 0, 1, 0), LayoutOrder = 3 })
@@ -6680,10 +6723,13 @@ function Match:layout()
 	local col = CARD_H + gap
 	local b, x, y, sx, sy, sw, sh
 	if W >= H * 1.15 then -- landscape: board column left, panel right
-		b = math.min(H - 2 * pad - 2 * col, W * 0.62)
-		x, y = pad, math.max(pad, (H - b - 2 * col) / 2)
-		sx, sy = x + b + pad, pad
-		sw, sh = W - b - 3 * pad - 60, H - 2 * pad
+		-- Board is the focus: as big as the height allows, centred, compact 260px side panel.
+		local side = 260
+		b = math.min(H - 2 * pad - 2 * col, W - 3 * pad - side - 60)
+		x = pad + math.max(0, (W - 3 * pad - side - 60 - b) / 2)
+		y = math.max(pad, (H - b - 2 * col) / 2)
+		sx, sy = x + b + pad, y
+		sw, sh = side, b + 2 * col
 	else -- portrait: stacked, panel below
 		b = math.min(W - 2 * pad, H - 2 * pad - 2 * col - 170)
 		x, y = (W - b) / 2, pad
@@ -6863,7 +6909,7 @@ function Match:start(p)
 		local who = self.players[c]
 		local card = self:cardFor(c)
 		local rank = Kit.rank(who.rating or 0)
-		card.name.Text = (c == "w" and "♔ " or "♚ ") .. tostring(who.name)
+		card.name.Text = tostring(who.name)
 		local sub = who.rating and ('<font color="' .. rank.color .. '">' .. tostring(who.rating) .. "</font>") or ""
 		if who.title and who.title ~= "" then
 			sub = sub .. "  " .. Kit.titleName(who.title)
@@ -7083,7 +7129,7 @@ Menu.__index = Menu
 local TC_ORDER = { "bullet", "blitz", "rapid" }
 local KIND_NAMES = { board = "Boards", pieces = "Pieces", mateFx = "Checkmate Effects", frame = "Avatar Frames", sounds = "Sound Packs" }
 local KIND_ORDER = { "board", "pieces", "mateFx", "frame", "sounds" }
-local KIND_ICON = { pieces = "♞", mateFx = "🎉", frame = "🖼️", sounds = "🔊" }
+local KIND_ICON = { pieces = "N", mateFx = "🎉", frame = "🖼️", sounds = "🔊" }
 local SETTING_ROWS = {
 	{ "banners", "Event banners + particles" },
 	{ "emoji", "Emoji over pieces" },
@@ -7158,6 +7204,23 @@ end
 function Menu:buildHome()
 	local app = self.app
 	local col = column(self.home, 620)
+
+	-- Brand header: big logo text + a rotating tagline.
+	local brand = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 104), LayoutOrder = 0, Parent = col })
+	Kit.text(brand, "IHATECHESS", { Size = UDim2.new(1, 0, 0, 70), Font = Kit.Display, TextColor3 = Kit.C.red }, 68)
+	local tag = Kit.text(brand, "", { Size = UDim2.new(1, 0, 0, 26), Position = UDim2.fromOffset(0, 72), TextColor3 = Kit.C.muted }, 18)
+	local lines = {
+		"Chess. But emotionally damaging.", "Your opponent isn't ready. Neither are you.",
+		"Make moves. Make mistakes. Make enemies.", "One bad move away from uninstalling.", "Welcome to your villain arc.",
+	}
+	task.spawn(function()
+		local i = math.random(#lines)
+		while tag.Parent do
+			tag.Text = lines[i]
+			i = i % #lines + 1
+			task.wait(6)
+		end
+	end)
 
 	local play = card(col, 1)
 	Kit.list(play, false, 10)
@@ -7245,7 +7308,7 @@ function Menu:open(name)
 	local head = Kit.frame(self.pageHost, { Size = UDim2.new(1, 0, 0, 64), BackgroundColor3 = Kit.C.panel })
 	Kit.new("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12), Parent = head })
 	Kit.list(head, true, 12)
-	Kit.button(head, "◀  Back", "ghost", function()
+	Kit.button(head, "<  Back", "ghost", function()
 		self:close()
 	end, { Size = UDim2.fromOffset(120, 48) })
 	self.pageTitle = Kit.text(head, "", { Size = UDim2.new(1, -140, 0, 40), Font = Kit.Display, TextXAlignment = Enum.TextXAlignment.Left }, 36)
@@ -7449,7 +7512,7 @@ local function preview(parent, item)
 			Kit.frame(box, { Size = UDim2.fromScale(0.5, 0.5), Position = UDim2.fromScale((i % 2) * 0.5, math.floor(i / 2) * 0.5), BackgroundColor3 = Kit.hex(light and b.light or b.dark) })
 		end
 	else
-		local icon = KIND_ICON[item.kind] or "★"
+		local icon = KIND_ICON[item.kind] or "*"
 		if item.id == "mate_fire" then
 			icon = "🔥"
 		end
@@ -7547,7 +7610,7 @@ function Menu:queue(p)
 	Kit.corner(ring, 75)
 	local st = Kit.stroke(ring, Kit.C.red, 8)
 	local grad = Kit.new("UIGradient", { Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.5, 0.2), NumberSequenceKeypoint.new(1, 1) }), Parent = st })
-	Kit.text(ring, "♚", { Size = UDim2.fromScale(0.6, 0.6), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Font = Enum.Font.SourceSans }, 80)
+	Kit.text(ring, "K", { Size = UDim2.fromScale(0.6, 0.6), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Font = Enum.Font.SourceSans }, 80)
 	local title = Kit.text(q, "SEARCHING", { Size = UDim2.new(0.9, 0, 0, 56), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.38, 96), Font = Kit.Display }, 52)
 	local mode = p.mode or self.mode
 	local sub = Kit.text(q, (mode == "ranked" and "Ranked" or "Casual") .. " · " .. tcLabel(p.tc or self.tc), { Size = UDim2.new(0.9, 0, 0, 28), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.38, 156), TextColor3 = Kit.C.muted }, 22)
@@ -7618,7 +7681,7 @@ function Puzzle.new(app)
 	local head = Kit.frame(f, { Size = UDim2.new(1, 0, 0, HEAD_H) })
 	Kit.new("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12), Parent = head })
 	Kit.list(head, true, 12)
-	Kit.button(head, "◀  Exit", "ghost", function()
+	Kit.button(head, "<  Exit", "ghost", function()
 		app.show("home")
 	end, { Size = UDim2.fromOffset(110, 48), LayoutOrder = 1 })
 	self.title = Kit.text(head, "", { Size = UDim2.new(0.5, -60, 0, 40), Font = Kit.Display, TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = 2 }, 36)
@@ -7726,12 +7789,12 @@ function Puzzle:result(p)
 	if p.correct then
 		self:flash(Kit.C.good)
 		app.fx:sound("move")
-		self.status.Text = '<font color="#81B64C">✓ Correct</font>' .. (p.finished and "" or " · keep going")
+		self.status.Text = '<font color="#81B64C">+ Correct</font>' .. (p.finished and "" or " · keep going")
 	else
 		self:flash(Kit.C.red)
 		app.fx:sound("blunder")
 		app.fx:shake(0.3)
-		self.status.Text = '<font color="#E2675C">✗ Not the move</font>'
+		self.status.Text = '<font color="#E2675C">X Not the move</font>'
 	end
 	self.fen = p.fen or self.fen
 	self.view:setPosition(self.fen, Fx.squares(p.uci), true)
@@ -7876,8 +7939,8 @@ function Replay.play(app, data)
 		clean = true
 		place()
 	end, { Size = UDim2.fromOffset(120, 48), LayoutOrder = 2 })
-	Kit.button(chrome, "↺ Again", "primary", play, { Size = UDim2.fromOffset(120, 48), LayoutOrder = 3 })
-	Kit.button(chrome, "✕", "ghost", close, { Size = UDim2.fromOffset(52, 48), LayoutOrder = 4 })
+	Kit.button(chrome, "<< Again", "primary", play, { Size = UDim2.fromOffset(120, 48), LayoutOrder = 3 })
+	Kit.button(chrome, "X", "ghost", close, { Size = UDim2.fromOffset(52, 48), LayoutOrder = 4 })
 	-- Faint corner button brings the UI back after "Hide UI".
 	local show = Kit.button(ov, "👁", nil, function()
 		clean = false
