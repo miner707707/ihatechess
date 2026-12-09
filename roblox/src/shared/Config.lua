@@ -24,10 +24,11 @@ Config.Engine = {
 	yieldEveryNodes = 2000,
 	-- AI levels: search depth and node cap. Level 4 is the strongest the server can afford.
 	levels = {
-		{ name = "Pawn Pusher", depth = 1, maxNodes = 3000, randomCp = 120 },
-		{ name = "Club Player", depth = 2, maxNodes = 15000, randomCp = 40 },
-		{ name = "Tactician", depth = 3, maxNodes = 60000, randomCp = 10 },
-		{ name = "Menace", depth = 4, maxNodes = 200000, randomCp = 0 },
+		-- maxSeconds: think-time cap per move; the bot also spends at most clock/25 + increment.
+		{ name = "Pawn Pusher", depth = 1, maxNodes = 3000, randomCp = 120, maxSeconds = 0.6 },
+		{ name = "Club Player", depth = 2, maxNodes = 15000, randomCp = 40, maxSeconds = 1.2 },
+		{ name = "Tactician", depth = 4, maxNodes = 120000, randomCp = 10, maxSeconds = 2 },
+		{ name = "Menace", depth = 6, maxNodes = 400000, randomCp = 0, maxSeconds = 3 },
 	},
 	reviewDepth = 3, -- depth used to grade moves on the server
 	reviewMaxNodes = 80000,

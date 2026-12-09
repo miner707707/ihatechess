@@ -158,16 +158,12 @@ function Match:cardFor(color)
 	return self.cards.top
 end
 
--- Same rule as the server: clocks start after both first moves and never run for the bot.
+-- Same rule as the server: clocks start after both first moves.
 function Match:running()
 	if self.over or self.ply - self.startPly < 2 then
 		return nil
 	end
-	local turn = self.view:turn()
-	if self.players[turn] and self.players[turn].ai then
-		return nil
-	end
-	return turn
+	return self.view:turn()
 end
 
 function Match:clockNow(c)

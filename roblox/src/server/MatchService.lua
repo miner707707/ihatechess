@@ -93,9 +93,9 @@ local function broadcast(match, kind, payload)
 end
 
 -- The side to move's clock runs only after both sides made a first move, never during a live
--- review pause (busy) and never for the bot.
+-- review pause (busy). The bot's clock runs too, so it can flag.
 local function running(match)
-	return match.status == "playing" and match.ply >= 2 and not match.busy and not match.side[match.pos.turn].ai
+	return match.status == "playing" and match.ply >= 2 and not match.busy
 end
 
 local function clocksNow(match)
@@ -303,11 +303,15 @@ local function aiMove(match)
 	local level = Config.Engine.levels[match.aiLevel]
 	local ply = match.ply
 	local pos = match.pos:clone()
-	local opts = { depth = level.depth, maxNodes = level.maxNodes, yield = yield }
+	-- The bot's clock runs like a human's: budget = min(level cap, clock/25 + increment).
+	local left = clocksNow(match)[pos.turn] or 60
+	local budget = math.max(0.2, math.min(level.maxSeconds or 2, left / 25 + (Config.TimeControls[match.tc].inc or 0)))
+	local deadline = os.clock() + budget
+	local opts = { depth = level.depth, maxNodes = level.maxNodes, yield = yield, deadline = deadline }
 	local ok, m, score = pcall(Search.best, pos, opts)
 	if ok and m and level.randomCp > 0 and math.random() < 0.5 then
 		-- Weaker levels sometimes play the second-best move if it is within randomCp.
-		local ok2, m2, s2 = pcall(Search.best, pos, { depth = level.depth, maxNodes = level.maxNodes, yield = yield, exclude = m })
+		local ok2, m2, s2 = pcall(Search.best, pos, { depth = level.depth, maxNodes = level.maxNodes, yield = yield, exclude = m, deadline = deadline + budget / 2 })
 		if ok2 and m2 and s2 and score and s2 >= score - level.randomCp then
 			m = m2
 		end

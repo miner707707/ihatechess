@@ -152,7 +152,7 @@ local function tick(ctx)
 	if ctx.yield and n % ctx.every == 0 then
 		ctx.yield()
 	end
-	if n >= ctx.maxNodes then
+	if n >= ctx.maxNodes or (ctx.deadline and n % 256 == 0 and os.clock() > ctx.deadline) then
 		ctx.aborted = true
 	end
 	return ctx.aborted
@@ -263,6 +263,7 @@ local function newCtx(opts)
 	return {
 		nodes = 0,
 		maxNodes = opts.maxNodes or math.huge,
+		deadline = opts.deadline, -- os.clock() time to stop; best move of the last full depth is kept
 		yield = opts.yield,
 		every = Config.Engine.yieldEveryNodes,
 		aborted = false,

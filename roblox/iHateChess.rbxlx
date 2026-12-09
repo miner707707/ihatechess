@@ -1115,7 +1115,7 @@ local function tick(ctx)
 	if ctx.yield and n % ctx.every == 0 then
 		ctx.yield()
 	end
-	if n >= ctx.maxNodes then
+	if n >= ctx.maxNodes or (ctx.deadline and n % 256 == 0 and os.clock() > ctx.deadline) then
 		ctx.aborted = true
 	end
 	return ctx.aborted
@@ -1226,6 +1226,7 @@ local function newCtx(opts)
 	return {
 		nodes = 0,
 		maxNodes = opts.maxNodes or math.huge,
+		deadline = opts.deadline, -- os.clock() time to stop; best move of the last full depth is kept
 		yield = opts.yield,
 		every = Config.Engine.yieldEveryNodes,
 		aborted = false,
@@ -1334,10 +1335,11 @@ Config.Engine = {
 	yieldEveryNodes = 2000,
 	-- AI levels: search depth and node cap. Level 4 is the strongest the server can afford.
 	levels = {
-		{ name = "Pawn Pusher", depth = 1, maxNodes = 3000, randomCp = 120 },
-		{ name = "Club Player", depth = 2, maxNodes = 15000, randomCp = 40 },
-		{ name = "Tactician", depth = 3, maxNodes = 60000, randomCp = 10 },
-		{ name = "Menace", depth = 4, maxNodes = 200000, randomCp = 0 },
+		-- maxSeconds: think-time cap per move; the bot also spends at most clock/25 + increment.
+		{ name = "Pawn Pusher", depth = 1, maxNodes = 3000, randomCp = 120, maxSeconds = 0.6 },
+		{ name = "Club Player", depth = 2, maxNodes = 15000, randomCp = 40, maxSeconds = 1.2 },
+		{ name = "Tactician", depth = 4, maxNodes = 120000, randomCp = 10, maxSeconds = 2 },
+		{ name = "Menace", depth = 6, maxNodes = 400000, randomCp = 0, maxSeconds = 3 },
 	},
 	reviewDepth = 3, -- depth used to grade moves on the server
 	reviewMaxNodes = 80000,
@@ -2206,9 +2208,9 @@ local function broadcast(match, kind, payload)
 end
 
 -- The side to move's clock runs only after both sides made a first move, never during a live
--- review pause (busy) and never for the bot.
+-- review pause (busy). The bot's clock runs too, so it can flag.
 local function running(match)
-	return match.status == "playing" and match.ply >= 2 and not match.busy and not match.side[match.pos.turn].ai
+	return match.status == "playing" and match.ply >= 2 and not match.busy
 end
 
 local function clocksNow(match)
@@ -2416,11 +2418,15 @@ local function aiMove(match)
 	local level = Config.Engine.levels[match.aiLevel]
 	local ply = match.ply
 	local pos = match.pos:clone()
-	local opts = { depth = level.depth, maxNodes = level.maxNodes, yield = yield }
+	-- The bot's clock runs like a human's: budget = min(level cap, clock/25 + increment).
+	local left = clocksNow(match)[pos.turn] or 60
+	local budget = math.max(0.2, math.min(level.maxSeconds or 2, left / 25 + (Config.TimeControls[match.tc].inc or 0)))
+	local deadline = os.clock() + budget
+	local opts = { depth = level.depth, maxNodes = level.maxNodes, yield = yield, deadline = deadline }
 	local ok, m, score = pcall(Search.best, pos, opts)
 	if ok and m and level.randomCp > 0 and math.random() < 0.5 then
 		-- Weaker levels sometimes play the second-best move if it is within randomCp.
-		local ok2, m2, s2 = pcall(Search.best, pos, { depth = level.depth, maxNodes = level.maxNodes, yield = yield, exclude = m })
+		local ok2, m2, s2 = pcall(Search.best, pos, { depth = level.depth, maxNodes = level.maxNodes, yield = yield, exclude = m, deadline = deadline + budget / 2 })
 		if ok2 and m2 and s2 and score and s2 >= score - level.randomCp then
 			m = m2
 		end
@@ -6718,16 +6724,12 @@ function Match:cardFor(color)
 	return self.cards.top
 end
 
--- Same rule as the server: clocks start after both first moves and never run for the bot.
+-- Same rule as the server: clocks start after both first moves.
 function Match:running()
 	if self.over or self.ply - self.startPly < 2 then
 		return nil
 	end
-	local turn = self.view:turn()
-	if self.players[turn] and self.players[turn].ai then
-		return nil
-	end
-	return turn
+	return self.view:turn()
 end
 
 function Match:clockNow(c)
