@@ -15,7 +15,7 @@ local Match = {}
 Match.__index = Match
 
 local LOW_TIME = 20
-local CARD_H = 56
+local CARD_H = 64
 local REASONS = {
 	checkmate = "by checkmate", resign = "by resignation", resignation = "by resignation", timeout = "on time",
 	stalemate = "by stalemate", repetition = "by repetition", fifty = "by the 50-move rule",
@@ -26,15 +26,43 @@ local function other(c)
 	return c == "w" and "b" or "w"
 end
 
+local START = { P = 8, N = 2, B = 2, R = 2, Q = 1 }
+local POINTS = { P = 1, N = 3, B = 3, R = 5, Q = 9 }
+
+-- From a FEN: took[c] = codes of pieces colour c has captured, lead[c] = material lead in points.
+local function captured(fen)
+	local have = { w = {}, b = {} }
+	for ch in string.gmatch(string.match(fen or "", "^%S+") or "", "%a") do
+		local c = (ch == string.upper(ch)) and "w" or "b"
+		local t = string.upper(ch)
+		have[c][t] = (have[c][t] or 0) + 1
+	end
+	local took, pts = { w = {}, b = {} }, { w = 0, b = 0 }
+	for _, t in ipairs({ "Q", "R", "B", "N", "P" }) do
+		for _, c in ipairs({ "w", "b" }) do
+			pts[c] = pts[c] + POINTS[t] * (have[c][t] or 0)
+			for _ = 1, math.max(0, START[t] - (have[c][t] or 0)) do -- promotions never go negative
+				table.insert(took[c == "w" and "b" or "w"], c .. t)
+			end
+		end
+	end
+	return took, { w = pts.w - pts.b, b = pts.b - pts.w }
+end
+
 local function playerCard(parent)
 	local f = Kit.frame(parent, { Size = UDim2.new(0, 300, 0, CARD_H) })
 	Kit.corner(f, 12)
-	local name = Kit.text(f, "", { Size = UDim2.new(1, -150, 0, 24), Position = UDim2.fromOffset(14, 6), Font = Kit.Bold, TextXAlignment = Enum.TextXAlignment.Left }, 20)
-	local sub = Kit.text(f, "", { Size = UDim2.new(1, -150, 0, 18), Position = UDim2.fromOffset(14, 31), RichText = true, TextColor3 = Kit.C.muted, TextXAlignment = Enum.TextXAlignment.Left }, 15)
+	local name = Kit.text(f, "", { Size = UDim2.new(1, -150, 0, 22), Position = UDim2.fromOffset(14, 4), Font = Kit.Bold, TextXAlignment = Enum.TextXAlignment.Left }, 20)
+	local sub = Kit.text(f, "", { Size = UDim2.new(1, -150, 0, 16), Position = UDim2.fromOffset(14, 26), RichText = true, TextColor3 = Kit.C.muted, TextXAlignment = Enum.TextXAlignment.Left }, 14)
+	local caps = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, -150, 0, 16), Position = UDim2.fromOffset(14, 44), Parent = f })
+	Kit.list(caps, true, 0)
+	-- Bot speech bubble, above the card.
+	local say = Kit.text(f, "", { Size = UDim2.new(1, -20, 0, 28), Position = UDim2.fromOffset(10, -32), BackgroundTransparency = 0, BackgroundColor3 = Kit.C.ink, TextColor3 = Kit.C.inkDark, Visible = false, ZIndex = 8 }, 16)
+	Kit.corner(say, 10)
 	local box = Kit.frame(f, { Size = UDim2.new(0, 124, 1, -12), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -6, 0.5, 0), BackgroundColor3 = Kit.C.panel2 })
 	Kit.corner(box, 8)
 	local clock = Kit.text(box, "0:00", { Size = UDim2.fromScale(1, 1), Font = Enum.Font.RobotoMono, TextColor3 = Kit.C.muted }, 30)
-	return { frame = f, name = name, sub = sub, box = box, clock = clock }
+	return { frame = f, name = name, sub = sub, box = box, clock = clock, caps = caps, say = say }
 end
 
 function Match.new(app)
@@ -53,7 +81,10 @@ function Match.new(app)
 	Kit.corner(side, 14)
 	Kit.pad(side, 10)
 	self.side = side
-	self.status = Kit.text(side, "", { Size = UDim2.new(1, 0, 0, 26), Font = Kit.Bold, TextColor3 = Kit.C.muted, TextXAlignment = Enum.TextXAlignment.Left }, 18)
+	self.status = Kit.text(side, "", { Size = UDim2.new(1, -70, 0, 26), Font = Kit.Bold, TextColor3 = Kit.C.muted, TextXAlignment = Enum.TextXAlignment.Left }, 18)
+	Kit.button(side, "Flip", "ghost", function()
+		self:flip()
+	end, { Size = UDim2.fromOffset(64, 26), AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromScale(1, 0) })
 	self.moves = Kit.scroll(side, { Position = UDim2.fromOffset(0, 32) })
 	Kit.list(self.moves, false, 2)
 
@@ -221,14 +252,14 @@ function Match:addMove(ply, san, label)
 	local n = math.floor(ply / 2) + 1
 	local r = self.rows[n]
 	if not r then
-		r = Kit.frame(self.moves, { Size = UDim2.new(1, -8, 0, 32), LayoutOrder = n, BackgroundColor3 = (n % 2 == 0) and Kit.C.panel or Kit.C.panel2, BackgroundTransparency = 0.3 })
+		r = Kit.frame(self.moves, { Size = UDim2.new(1, -8, 0, 26), LayoutOrder = n, BackgroundColor3 = (n % 2 == 0) and Kit.C.panel or Kit.C.panel2, BackgroundTransparency = 0.3 })
 		Kit.corner(r, 6)
-		Kit.text(r, tostring(n) .. ".", { Size = UDim2.new(0, 36, 1, -8), Position = UDim2.fromOffset(4, 4), TextColor3 = Kit.C.muted, TextXAlignment = Enum.TextXAlignment.Left }, 16)
+		Kit.text(r, tostring(n) .. ".", { Size = UDim2.new(0, 36, 1, -6), Position = UDim2.fromOffset(4, 3), TextColor3 = Kit.C.muted, TextXAlignment = Enum.TextXAlignment.Left }, 14)
 		self.rows[n] = r
 	end
 	local white = ply % 2 == 0
 	local cell = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(0.5, -22, 1, 0), Position = white and UDim2.fromOffset(40, 0) or UDim2.new(0.5, 20, 0, 0), Parent = r })
-	Kit.text(cell, san or "?", { Name = "San", Size = UDim2.new(1, -28, 1, -8), Position = UDim2.fromOffset(0, 4), Font = Kit.Bold, TextXAlignment = Enum.TextXAlignment.Left }, 17)
+	Kit.text(cell, san or "?", { Name = "San", Size = UDim2.new(1, -26, 1, -6), Position = UDim2.fromOffset(0, 3), Font = Kit.Bold, TextXAlignment = Enum.TextXAlignment.Left }, 15)
 	self.cells[ply] = cell
 	self:setBadge(ply, label)
 	task.defer(function()
@@ -245,7 +276,7 @@ function Match:setBadge(ply, label)
 	if old then
 		old:Destroy()
 	end
-	local b = Kit.badge(cell, label, 22)
+	local b = Kit.badge(cell, label, 20)
 	if b then
 		b.Name = "Badge"
 		b.AnchorPoint = Vector2.new(1, 0.5)
@@ -285,6 +316,7 @@ function Match:start(p)
 	self.stamp = os.clock()
 	self.startPly = startPly(p.fen)
 	self.ply = self.startPly
+	self.startedAt = os.clock()
 	self.hist = { { fen = p.fen } }
 	self.over, self.mating, self.pendingEnd = false, false, nil
 	if self.endClose then
@@ -296,17 +328,8 @@ function Match:start(p)
 	self.view:setFlipped(self.color == "b")
 	self.view:setPosition(p.fen, nil, false)
 	self.view:setInteractive(self.color)
-	for _, c in ipairs({ "w", "b" }) do
-		local who = self.players[c]
-		local card = self:cardFor(c)
-		local rank = Kit.rank(who.rating or 0)
-		card.name.Text = tostring(who.name)
-		local sub = who.rating and ('<font color="' .. rank.color .. '">' .. tostring(who.rating) .. "</font>") or ""
-		if who.title and who.title ~= "" then
-			sub = sub .. "  " .. Kit.titleName(who.title)
-		end
-		card.sub.Text = sub
-	end
+	self:paintCards()
+	self:botSay("start")
 	local mode = self.spectator and "👀 Spectating" or (self.ranked and "🏆 Ranked" or "Casual")
 	self.status.Text = mode .. (self.tcName ~= "" and (" · " .. self.tcName) or "")
 	self.drawBtn.Visible = not self.spectator
@@ -314,6 +337,70 @@ function Match:start(p)
 	self.leaveBtn.Visible = self.spectator
 	self.reactBar.Visible = self.spectator
 	self:layout()
+end
+
+-- Names, rank, rating, title or bot bio, captured pieces and material lead on both cards.
+function Match:paintCards()
+	local fen = self.hist[#self.hist] and self.hist[#self.hist].fen
+	local took, lead = captured(fen)
+	for _, c in ipairs({ "w", "b" }) do
+		local who = self.players[c]
+		local card = self:cardFor(c)
+		card.name.Text = tostring(who.name)
+		local sub
+		if who.bot then
+			local lv = Config.Engine.levels[who.bot]
+			sub = lv and lv.bio or "Bot"
+		else
+			local rank = Kit.rank(who.rating or 0)
+			sub = who.rating and ('<font color="' .. rank.color .. '">' .. rank.name .. " " .. tostring(who.rating) .. "</font>") or ""
+			if who.title and who.title ~= "" then
+				sub = sub .. "  " .. Kit.titleName(who.title)
+			end
+		end
+		card.sub.Text = sub
+		Kit.clear(card.caps)
+		for i, code in ipairs(took[c]) do
+			if i > 15 then
+				break
+			end
+			local g = BoardView.drawPiece(code)
+			g.Size = UDim2.fromOffset(15, 15)
+			g.LayoutOrder = i
+			g.Parent = card.caps
+		end
+		if lead[c] > 0 then
+			Kit.text(card.caps, "+" .. lead[c], { Size = UDim2.fromOffset(30, 15), LayoutOrder = 99, TextColor3 = Kit.C.muted }, 13)
+		end
+	end
+end
+
+-- Bot trash talk: kind = start|capture|check|win|lose, one bubble per 3.5 s.
+function Match:botSay(kind)
+	for _, c in ipairs({ "w", "b" }) do
+		local who = self.players and self.players[c]
+		local lv = who and who.bot and Config.Engine.levels[who.bot]
+		local lines = lv and lv.talk and lv.talk[kind]
+		if lines and os.clock() - (self.lastSay or -99) > 3.5 then
+			self.lastSay = os.clock()
+			local say = self:cardFor(c).say
+			say.Text = lines[math.random(#lines)]
+			say.Visible = true
+			local stamp = self.lastSay
+			task.delay(2.6, function()
+				if self.lastSay == stamp then
+					say.Visible = false
+				end
+			end)
+		end
+	end
+end
+
+function Match:flip()
+	self.bottomColor = other(self.bottomColor)
+	self.view:setFlipped(self.bottomColor == "b")
+	self:paintCards()
+	self:tickClocks()
 end
 
 -- p: move {id, uci, san, fen, clocks={w,b}, events, threats, label}
@@ -325,8 +412,18 @@ function Match:onMove(p)
 	self:freezeClocks()
 	self.view:setPosition(p.fen, sq, true)
 	self:addMove(self.ply, p.san, p.label)
+	local mover = (self.ply % 2 == 0) and "w" or "b"
 	self.ply = self.ply + 1
 	table.insert(self.hist, { fen = p.fen, uci = p.uci, san = p.san, label = p.label, events = p.events, threats = p.threats })
+	self:paintCards()
+	if self.players[mover] and self.players[mover].bot then
+		local san = p.san or ""
+		if string.find(san, "+", 1, true) then
+			self:botSay("check")
+		elseif string.find(san, "x", 1, true) and math.random() < 0.5 then
+			self:botSay("capture")
+		end
+	end
 	if p.clocks then
 		self.clocks = { w = tonumber(p.clocks.w) or self.clocks.w, b = tonumber(p.clocks.b) or self.clocks.b }
 		self.stamp = os.clock()
@@ -442,9 +539,20 @@ function Match:showEnd(p)
 	end
 	local reason = REASONS[tostring(p.reason or "")] or tostring(p.reason or "")
 	local buttons
+	local data = { hist = self.hist, review = p.review, flipped = self.color == "b", startPly = self.startPly, players = self.players, result = p.result, me = self.color }
 	local function highlights()
-		Replay.play(app, { hist = self.hist, review = p.review, flipped = self.color == "b", startPly = self.startPly, players = self.players })
+		Replay.play(app, data)
 		return true
+	end
+	local function analyze()
+		Replay.analyze(app, data)
+		return true
+	end
+	if w and not self.spectator then
+		local opp = self.players[other(self.color)]
+		if opp and opp.bot then
+			self:botSay(w == self.color and "lose" or "win")
+		end
 	end
 	if self.spectator then
 		buttons = {
@@ -453,6 +561,7 @@ function Match:showEnd(p)
 				app.show("home")
 			end },
 			{ "🎬 Highlights", "primary", highlights },
+			{ "Analyze", "ghost", analyze },
 		}
 	else
 		buttons = {
@@ -466,17 +575,48 @@ function Match:showEnd(p)
 				app.show("home")
 			end },
 			{ "🎬 Highlights", "primary", highlights },
+			{ "Analyze", "ghost", analyze },
 		}
 	end
 	local _, card, close = app.modal(title, reason, buttons)
 	self.endClose = close
+	-- Slam-in animation; wins get confetti.
+	local sc = Kit.new("UIScale", { Scale = 0.6, Parent = card })
+	Kit.tween(sc, 0.35, { Scale = 1 }, Enum.EasingStyle.Back)
+	if w and w == self.color then
+		app.fx:burst(self.view, 27, { "#FF4545", "#F5EFDF", "#BC8B52", "#86BB59" }, 30) -- from the board centre
+	end
+	-- Stat chips: my move grades from the server review, plus game length.
+	local counts = {}
+	local reviewList = type(p.review) == "table" and p.review or {}
+	for i, r in ipairs(reviewList) do
+		local mine = self.spectator or (((self.startPly + i - 1) % 2 == 0) == (self.color == "w"))
+		if mine and r.label then
+			counts[r.label] = (counts[r.label] or 0) + 1
+		end
+	end
+	local chips = Kit.new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 54), LayoutOrder = 2, Parent = card })
+	Kit.list(chips, true, 6, Enum.HorizontalAlignment.Center)
+	local secs = math.floor(os.clock() - (self.startedAt or os.clock()))
+	local items = {
+		{ "Brilliant", counts.Brilliant or 0 }, { "Best", counts.Best or 0 },
+		{ "Mistake", counts.Mistake or 0 }, { "Blunder", counts.Blunder or 0 },
+		{ "Time", string.format("%d:%02d", math.floor(secs / 60), secs % 60) },
+	}
+	for i, it in ipairs(items) do
+		local g = Kit.Grades[it[1]]
+		local chip = Kit.frame(chips, { Size = UDim2.new(0.2, -6, 1, 0), BackgroundColor3 = Kit.C.panel2, LayoutOrder = i })
+		Kit.corner(chip, 8)
+		Kit.text(chip, tostring(it[2]), { Size = UDim2.new(1, 0, 0.6, 0), Font = Kit.Display, TextColor3 = g and g.color or Kit.C.ink }, 26)
+		Kit.text(chip, it[1], { Size = UDim2.new(1, 0, 0.4, 0), Position = UDim2.fromScale(0, 0.6), TextColor3 = Kit.C.muted }, 12)
+	end
 	local rl = ratingLine(self.color and type(p.ratings) == "table" and p.ratings[self.color])
 	if rl then
 		Kit.text(card, rl, { Size = UDim2.new(1, 0, 0, 30), Font = Kit.Bold, RichText = true, LayoutOrder = 3 }, 26)
 	end
 	local review = type(p.review) == "table" and p.review or {}
 	if #review > 0 then
-		local list = Kit.scroll(card, { Size = UDim2.new(1, 0, 0, 190), LayoutOrder = 4 })
+		local list = Kit.scroll(card, { Size = UDim2.new(1, 0, 0, 150), LayoutOrder = 4 })
 		Kit.list(list, false, 4)
 		for i, r in ipairs(review) do
 			local h = self.hist[i + 1 - self.startPly]

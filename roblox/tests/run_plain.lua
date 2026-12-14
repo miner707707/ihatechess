@@ -27,7 +27,7 @@ function t.test(name, fn)
 end
 
 -- ponytail: plain Lua cannot list a folder; add new spec files here.
-for _, file in ipairs({ "Engine.spec.lua", "Elo.spec.lua", "Progression.spec.lua" }) do
+for _, file in ipairs({ "Engine.spec.lua", "Elo.spec.lua", "Progression.spec.lua", "Reactions.spec.lua" }) do
 	dofile(dir .. "/" .. file)(t)
 end
 

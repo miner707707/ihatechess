@@ -25,10 +25,39 @@ Config.Engine = {
 	-- AI levels: search depth and node cap. Level 4 is the strongest the server can afford.
 	levels = {
 		-- maxSeconds: think-time cap per move; the bot also spends at most clock/25 + increment.
-		{ name = "Pawn Pusher", depth = 1, maxNodes = 3000, randomCp = 120, maxSeconds = 0.6 },
-		{ name = "Club Player", depth = 2, maxNodes = 15000, randomCp = 40, maxSeconds = 1.2 },
-		{ name = "Tactician", depth = 4, maxNodes = 120000, randomCp = 10, maxSeconds = 2 },
-		{ name = "Menace", depth = 6, maxNodes = 400000, randomCp = 0, maxSeconds = 3 },
+		-- avatar/bio/talk: personality shown in the AI menu and as speech bubbles in the game.
+		{ name = "Pawn Pusher", depth = 1, maxNodes = 3000, randomCp = 120, maxSeconds = 0.6,
+			avatar = "🐣", bio = "Just learned how the horse moves. Mostly.", talk = {
+				start = { "hi :) is the horse the one that jumps?", "my mom says I'm good at chess" },
+				capture = { "yoink", "can I keep this?" },
+				check = { "check! I think?", "is that check? cool" },
+				win = { "WAIT I WON??", "gg I'm telling my mom" },
+				lose = { "gg you're so good", "rematch pls" },
+			} },
+		{ name = "Club Player", depth = 2, maxNodes = 15000, randomCp = 40, maxSeconds = 1.2,
+			avatar = "🧢", bio = "Plays every Tuesday. Never prepared.", talk = {
+				start = { "I read half a book on openings.", "let's keep it friendly" },
+				capture = { "that one was free.", "thanks for the donation" },
+				check = { "check. classic.", "your king looks nervous" },
+				win = { "same time next Tuesday?", "the book paid off" },
+				lose = { "I was distracted.", "my coffee was cold" },
+			} },
+		{ name = "Tactician", depth = 4, maxNodes = 120000, randomCp = 10, maxSeconds = 2,
+			avatar = "🦊", bio = "Sees forks in his sleep.", talk = {
+				start = { "count your pieces. now.", "I already see three tactics." },
+				capture = { "calculated.", "you left that hanging." },
+				check = { "your king is lonely.", "check. and it gets worse." },
+				win = { "it was forced since move 12.", "tactics never sleep." },
+				lose = { "...recalculating.", "impressive. annoyingly." },
+			} },
+		{ name = "Menace", depth = 6, maxNodes = 400000, randomCp = 0, maxSeconds = 3,
+			avatar = "😈", bio = "Has never said 'good game' and meant it.", talk = {
+				start = { "welcome to your villain arc.", "you're not ready." },
+				capture = { "mine now.", "that piece belonged to me anyway." },
+				check = { "run.", "your king is in danger. as usual." },
+				win = { "sit down.", "emotional damage." },
+				lose = { "...lag.", "I let you win. obviously." },
+			} },
 	},
 	reviewDepth = 3, -- depth used to grade moves on the server
 	reviewMaxNodes = 80000,
@@ -53,17 +82,67 @@ Config.Analysis = {
 Config.PieceValue = { P = 100, N = 320, B = 330, R = 500, Q = 900, K = 20000 }
 
 -- Reaction events. text is what the banner says; sound is a key in Assets.Sounds.
+-- lines: { text, rarity } pools; Reactions.pick chooses one (legendary 5%, rare 25%, common 70%).
+local function pool(t)
+	local out = {}
+	for rarity, list in pairs(t) do
+		for _, text in ipairs(list) do
+			table.insert(out, { text, rarity })
+		end
+	end
+	return out
+end
 Config.Events = {
-	BRILLIANT = { text = "BRILLIANT MOVE!!", color = "#1BACA6", sound = "brilliant", shake = 0.4 },
-	BLUNDER = { text = "BLUNDER 💀", color = "#CA3431", sound = "blunder", shake = 0.6 },
-	DOUBLE_FORK = { text = "DOUBLE FORK!", color = "#F7C631", sound = "fork", shake = 0.3 },
-	TRIPLE_FORK = { text = "TRIPLE FORK!", color = "#F7C631", sound = "fork", shake = 0.5 },
-	QUEEN_SAC = { text = "QUEEN SACRIFICE!", color = "#A4161A", sound = "sac", shake = 0.5 },
-	MISSED_MATE = { text = "MISSED CHECKMATE!", color = "#E58F2A", sound = "miss", shake = 0.2 },
-	COOKED = { text = "YOU GOT COOKED!", color = "#FF6A00", sound = "cooked", shake = 0.6 },
-	KING_ATTACK = { text = "KING UNDER ATTACK!", color = "#E0A030", sound = "check", shake = 0.15 },
-	ONE_JOB = { text = "BRO HAD ONE JOB.", color = "#CA3431", sound = "blunder", shake = 0.3 },
-	CHECKMATE = { text = "CHECKMATE!", color = "#F3E3BF", sound = "mate", shake = 0.8 },
+	BRILLIANT = { text = "BRILLIANT MOVE!!", color = "#1BACA6", sound = "brilliant", shake = 0.4, lines = pool({
+		common = { "BRILLIANT MOVE!!", "LET HIM COOK.", "200 IQ MOMENT." },
+		rare = { "ABSOLUTE CINEMA.", "HE'S HIM." },
+		legendary = { "+1000 AURA." },
+	}) },
+	BLUNDER = { text = "BLUNDER 💀", color = "#CA3431", sound = "blunder", shake = 0.6, lines = pool({
+		common = { "BLUNDER 💀", "BRO WHAT WAS THAT?!", "YOU'RE COOKED." },
+		rare = { "NEVER COOK AGAIN.", "THE ENGINE IS CRYING." },
+		legendary = { "-1000 AURA." },
+	}) },
+	DOUBLE_FORK = { text = "DOUBLE FORK!", color = "#F7C631", sound = "fork", shake = 0.3, lines = pool({
+		common = { "DOUBLE FORK!", "FORKED." },
+		rare = { "PICK ONE. YOU LOSE THE OTHER." },
+		legendary = { "THE FORK IS MIGHTIER THAN THE SWORD." },
+	}) },
+	TRIPLE_FORK = { text = "TRIPLE FORK!", color = "#F7C631", sound = "fork", shake = 0.5, lines = pool({
+		common = { "TRIPLE FORK!", "THREE FOR ONE." },
+		rare = { "THAT'S NOT A FORK, THAT'S A RAKE." },
+		legendary = { "KNIGHT SAID: ALL OF YOU." },
+	}) },
+	QUEEN_SAC = { text = "QUEEN SACRIFICE!", color = "#FF4545", sound = "sac", shake = 0.5, lines = pool({
+		common = { "QUEEN SACRIFICE!", "BYE BYE QUEEN." },
+		rare = { "HE SACRIFICED EVERYTHING." },
+		legendary = { "SHE DIED FOR THE CAUSE." },
+	}) },
+	MISSED_MATE = { text = "MISSED CHECKMATE!", color = "#E58F2A", sound = "miss", shake = 0.2, lines = pool({
+		common = { "MISSED CHECKMATE!", "IT WAS RIGHT THERE." },
+		rare = { "MATE IN ONE. MISSED IN ONE." },
+		legendary = { "THE KING SURVIVES BY YOUR MERCY." },
+	}) },
+	COOKED = { text = "YOU GOT COOKED!", color = "#FF6A00", sound = "cooked", shake = 0.6, lines = pool({
+		common = { "YOU GOT COOKED!", "WELL DONE. LIKE A STEAK." },
+		rare = { "EMOTIONAL DAMAGE." },
+		legendary = { "CHEF'S KISS." },
+	}) },
+	KING_ATTACK = { text = "KING UNDER ATTACK!", color = "#E0A030", sound = "check", shake = 0.15, lines = pool({
+		common = { "KING UNDER ATTACK!", "CHECK!" },
+		rare = { "RUN FOR YOUR LIFE.", "YOUR KING IS IN DANGER." },
+		legendary = { "THE KING IS SWEATING." },
+	}) },
+	ONE_JOB = { text = "BRO HAD ONE JOB.", color = "#CA3431", sound = "blunder", shake = 0.3, lines = pool({
+		common = { "BRO HAD ONE JOB.", "FREE QUEEN?!" },
+		rare = { "HE LEFT IT HANGING." },
+		legendary = { "UNINSTALL SPEEDRUN." },
+	}) },
+	CHECKMATE = { text = "CHECKMATE!", color = "#F5EFDF", sound = "mate", shake = 0.8, lines = pool({
+		common = { "CHECKMATE!", "GAME OVER, BUDDY.", "SIT DOWN." },
+		rare = { "KING DELETED.", "EMOTIONAL DAMAGE." },
+		legendary = { "GG GO NEXT." },
+	}) },
 }
 
 -- Emoji shown above pieces. Keys are what Analysis returns in `threats`.
@@ -89,19 +168,23 @@ Config.Rating = {
 
 -- Ranks by rating (lowest first).
 Config.Ranks = {
-	{ name = "Wood", min = 0, color = "#8A5A2B" },
-	{ name = "Bronze", min = 700, color = "#B4733C" },
-	{ name = "Silver", min = 1000, color = "#B8C0C8" },
-	{ name = "Gold", min = 1300, color = "#F7C631" },
-	{ name = "Platinum", min = 1600, color = "#5FD1C9" },
-	{ name = "Diamond", min = 1900, color = "#8FB8FF" },
-	{ name = "Grandmaster of Throwing", min = 2200, color = "#A4161A" },
+	{ name = "Bronze", min = 0, color = "#B4733C", badge = "B" },
+	{ name = "Silver", min = 900, color = "#B8C0C8", badge = "S" },
+	{ name = "Gold", min = 1200, color = "#F7C631", badge = "G" },
+	{ name = "Platinum", min = 1500, color = "#5FD1C9", badge = "P" },
+	{ name = "Diamond", min = 1800, color = "#8FB8FF", badge = "D" },
+	{ name = "Master", min = 2000, color = "#C77DFF", badge = "M" },
+	{ name = "Grandmaster", min = 2200, color = "#FF4545", badge = "GM" },
+	{ name = "Chess Demon", min = 2400, color = "#BC8B52", badge = "666" },
 }
 
 -- Titles: unlocked by achievements (id -> rule checked in Progression).
 Config.Titles = {
-	{ id = "blunderer", name = "Professional Blunderer", rule = { stat = "blunders", atLeast = 25 } },
-	{ id = "pawn", name = "Certified Pawn Enjoyer", rule = { stat = "promotions", atLeast = 5 } },
+	{ id = "blunderer", name = "Certified Blunderer", rule = { stat = "blunders", atLeast = 25 } },
+	{ id = "pawn", name = "Professional Pawn", rule = { stat = "games", atLeast = 10 } },
+	{ id = "queenenjoyer", name = "Queen Enjoyer", rule = { stat = "promotions", atLeast = 5 } },
+	{ id = "grandblunderer", name = "The Grandblunderer", rule = { stat = "blunders", atLeast = 100 } },
+	{ id = "demon", name = "Chess Demon", rule = { stat = "rating", atLeast = 2400 } },
 	{ id = "fork", name = "Fork Merchant", rule = { stat = "forks", atLeast = 10 } },
 	{ id = "queensac", name = "Queen Sacrificer", rule = { stat = "queenSacs", atLeast = 3 } },
 	{ id = "menace", name = "Chess Menace", rule = { stat = "wins", atLeast = 50 } },
@@ -132,6 +215,13 @@ Config.Cosmetics = {
 	{ id = "board_walnut", kind = "board", name = "Walnut", price = 150 },
 	{ id = "board_midnight", kind = "board", name = "Midnight", price = 300 },
 	{ id = "board_cream", kind = "board", name = "iHateChess Cream", price = 250 },
+	{ id = "board_tournament", kind = "board", name = "Classic Tournament", price = 150 },
+	{ id = "board_cyber", kind = "board", name = "Neon Cyberpunk", price = 450 },
+	{ id = "board_medieval", kind = "board", name = "Medieval Kingdom", price = 350 },
+	{ id = "board_lava", kind = "board", name = "Lava", price = 500 },
+	{ id = "board_void", kind = "board", name = "Void", price = 400 },
+	{ id = "board_gold", kind = "board", name = "Luxury Gold", price = 600 },
+	{ id = "board_arcade", kind = "board", name = "Retro Arcade", price = 300 },
 	{ id = "pieces_glyph", kind = "pieces", name = "Classic", price = 0 },
 	{ id = "pieces_papercut", kind = "pieces", name = "Papercut", price = 400 },
 	{ id = "mate_fire", kind = "mateFx", name = "Burning Board", price = 500 },
@@ -146,6 +236,14 @@ Config.Boards = {
 	board_walnut = { light = "#E9C99A", dark = "#8A5A2B" },
 	board_midnight = { light = "#5A6478", dark = "#2A3142" },
 	board_cream = { light = "#F3E3BF", dark = "#A4161A" },
+	-- Themes keep a clear light/dark step so both piece colours stay readable.
+	board_tournament = { light = "#F0D9B5", dark = "#B58863" },
+	board_cyber = { light = "#8C7AE6", dark = "#3C2A78" },
+	board_medieval = { light = "#D8C9A3", dark = "#7A6A4F" },
+	board_lava = { light = "#F2B880", dark = "#B33A1A" },
+	board_void = { light = "#9A9AA6", dark = "#3A3A44" },
+	board_gold = { light = "#F5EFDF", dark = "#BC8B52" },
+	board_arcade = { light = "#F4D35E", dark = "#2E86AB" },
 }
 
 Config.Net = {

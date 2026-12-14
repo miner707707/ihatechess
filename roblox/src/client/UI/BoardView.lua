@@ -529,4 +529,6 @@ function BoardView:destroy()
 	self.frame:Destroy()
 end
 
+BoardView.drawPiece = drawPiece -- mini pieces (captured rows, promotion picker)
+
 return BoardView

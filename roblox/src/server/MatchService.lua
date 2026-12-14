@@ -66,7 +66,7 @@ function MatchService.isBusy(userId)
 end
 
 local function who(side)
-	return { name = side.name, rating = side.rating, userId = side.userId or 0, title = side.title or "", ai = side.ai and true or nil }
+	return { name = side.name, rating = side.rating, userId = side.userId or 0, title = side.title or "", ai = side.ai and true or nil, bot = side.bot }
 end
 
 local function audience(match)
@@ -408,7 +408,7 @@ function MatchService.create(opts)
 			return humanSide(p)
 		end
 		local level = Config.Engine.levels[opts.aiLevel]
-		return { ai = true, name = level.name .. " (bot)", title = "" }
+		return { ai = true, bot = opts.aiLevel, name = level.avatar .. " " .. level.name, title = "BOT" }
 	end
 	local match = {
 		id = id, mode = opts.mode, tc = tc.id, ranked = cfg.ranked, live = cfg.liveAnalysis,

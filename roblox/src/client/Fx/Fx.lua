@@ -6,6 +6,7 @@ local SoundService = game:GetService("SoundService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local Assets = require(Shared:WaitForChild("Assets"))
+local Reactions = require(Shared:WaitForChild("Reactions"))
 local Kit = require(script.Parent.Parent:WaitForChild("UI"):WaitForChild("Kit"))
 
 local Fx = {}
@@ -83,13 +84,32 @@ function Fx:bannerText(text, color, slow)
 	end)
 end
 
+local BANNER_COOLDOWN = 1.2 -- seconds; inside it only the sound plays (no banner spam)
+
+-- Line from the event's pool: legendary lines are gold and tagged, never the same line twice.
+function Fx:reactionLine(eventId)
+	self.lastLine = self.lastLine or {}
+	local text, rarity = Reactions.pick(eventId, self.lastLine[eventId], math.random)
+	self.lastLine[eventId] = text
+	return text, rarity
+end
+
 function Fx:banner(eventId, slow)
 	local ev = Config.Events[eventId]
 	if not ev then
 		return
 	end
-	self:bannerText(ev.text, Kit.hex(ev.color), slow)
 	self:sound(ev.sound)
+	if os.clock() - (self.lastBanner or -99) < BANNER_COOLDOWN and not slow then
+		return
+	end
+	self.lastBanner = os.clock()
+	local text, rarity = self:reactionLine(eventId)
+	if rarity == "legendary" then
+		self:bannerText("LEGENDARY\n" .. text, Kit.hex("#BC8B52"), true)
+	else
+		self:bannerText(text, Kit.hex(ev.color), slow or rarity == "rare")
+	end
 	self:shake(ev.shake)
 end
 
@@ -222,7 +242,7 @@ function Fx:mate(view, done)
 				p:Destroy()
 			end)
 		end
-		self:bannerText(Config.Events.CHECKMATE.text, Kit.hex(Config.Events.CHECKMATE.color), true)
+		self:bannerText((self:reactionLine("CHECKMATE")), Kit.hex(Config.Events.CHECKMATE.color), true)
 		self:shake(Config.Events.CHECKMATE.shake)
 	end
 	task.delay(2.6, function()

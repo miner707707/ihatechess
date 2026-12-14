@@ -237,7 +237,7 @@ function Menu:page_ai(col)
 	Kit.text(col, "Time control: " .. tcLabel(self.tc), { Size = UDim2.new(1, 0, 0, 28), TextColor3 = Kit.C.muted }, 18)
 	for i, lv in ipairs(Config.Engine.levels) do
 		local r = row(col, i, 72)
-		rowText(r, lv.name .. '\n<font color="#A89A85" size="14">Level ' .. i .. "</font>")
+		rowText(r, lv.avatar .. " " .. lv.name .. '\n<font color="#8E8C88" size="14">Level ' .. i .. " · " .. lv.bio .. "</font>")
 		rowButton(r, "Play", "primary", function()
 			self.app.send("playAI", { level = i, tc = self.tc })
 			self:close()
