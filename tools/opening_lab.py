@@ -202,7 +202,7 @@ def play_game(args: tuple[list[str], list[str], int]) -> float:
     b = chess.Board()
     wi = bi = 0
     bad = 0
-    while not b.is_game_over(claim_draw=True) and b.ply() < 160:
+    while not b.is_game_over(claim_draw=True) and b.ply() < 100:
         sysm, i = (wsys, wi) if b.turn else (bsys, bi)
         mv = None
         if i < len(sysm):
@@ -280,9 +280,57 @@ def cross(miner: Path, royal: Path, out: Path, workers: int, nodes: int, r1_game
     print("round2 games:", len(jobs2))
 
 
+GRADES = [(10, "Best"), (25, "Excellent"), (50, "Good"), (100, "Inaccuracy"), (250, "Mistake")]  # repo CPL steps
+
+
+def grade_one(args: tuple[dict, int]) -> dict:
+    """Move-by-move check of a finalist: legality, own-move grades, and whether the opponent erred."""
+    c, depth = args
+    color = c["color"] == "w"
+    b = chess.Board()
+    grades, opp_loss = [], 0
+    for u in c["line"]:
+        m = chess.Move.from_uci(u)
+        assert m in b.legal_moves, f"illegal {u}"  # chess rules
+        mover = b.turn
+        info = eng().analyse(b, chess.engine.Limit(depth=depth))
+        best = cp_own(info, mover)
+        mat0 = material(b, mover)
+        b.push(m)
+        after = eng().analyse(b, chess.engine.Limit(depth=depth))["score"].pov(mover).score(mate_score=10000)
+        cpl = max(0, best - after)
+        if mover == color:
+            g = next((name for lim, name in GRADES if cpl < lim), "Blunder")
+            if cpl < 25 and b.is_attacked_by(not mover, m.to_square) and not b.is_capture(m) \
+                    and VAL.get(b.piece_at(m.to_square).piece_type, 0) >= 1 and material(b, mover) == mat0:
+                g = "Brilliant" if VAL.get(b.piece_at(m.to_square).piece_type, 0) >= 3 else "Great"
+            grades.append(g)
+        else:
+            opp_loss = max(opp_loss, cpl)
+    c["grades"] = grades
+    c["opp_max_loss"] = opp_loss
+    c["final_cp"] = eng().analyse(b, chess.engine.Limit(depth=depth + 4))["score"].pov(color).score(mate_score=10000)
+    pts = {"Brilliant": 5, "Great": 4, "Best": 3, "Excellent": 2, "Good": 1, "Inaccuracy": -2, "Mistake": -5, "Blunder": -10}
+    c["quality"] = sum(pts[g] for g in grades)
+    c["memo"] = sum(1 for u in c["own"] if b.piece_type_at(chess.parse_square(u[2:4])) == chess.PAWN)  # pawn moves are easy to recall
+    c["final_score"] = c["quality"] + c["memo"] + c.get("r2", 0) * 10 + c["final_cp"] / 50 - (10 if opp_loss > 100 else 0)
+    return c
+
+
+def final(inp: Path, out: Path, depth: int, workers: int) -> None:
+    d = json.loads(inp.read_text())
+    res = {}
+    with Pool(workers) as p:
+        for side in ("miner", "royal"):
+            done = p.map(grade_one, [(c, depth) for c in d[side]], chunksize=2)
+            done.sort(key=lambda c: -c["final_score"])
+            res[side] = done
+    out.write_text(json.dumps(res))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("stage", choices=["gen", "score", "cross"])
+    ap.add_argument("stage", choices=["gen", "score", "cross", "final"])
     ap.add_argument("--out", type=Path, default=Path("lab"))
     ap.add_argument("--n", type=int, default=10000)
     ap.add_argument("--depth", type=int, default=14)
@@ -302,6 +350,8 @@ def main() -> None:
     elif a.stage == "score":
         score(a.out / "miner_raw.json", a.out / "miner_scored.json", a.depth, a.workers)
         score(a.out / "royal_raw.json", a.out / "royal_scored.json", a.depth, a.workers)
+    elif a.stage == "final":
+        final(a.out / "cross.json", a.out / "final.json", a.depth, a.workers)
     else:
         cross(a.out / "miner_scored.json", a.out / "royal_scored.json", a.out / "cross.json", a.workers, a.nodes, a.r1, a.r2)
 

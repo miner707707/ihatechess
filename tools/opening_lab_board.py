@@ -54,6 +54,9 @@ def character(kind: str, body: str, shade: str, size: int) -> str:
 
 
 def load(lab: Path) -> tuple[str, list[dict], list[dict], str]:
+    if (lab / "final.json").exists():
+        d = json.loads((lab / "final.json").read_text())
+        return "Finalists: legal-move check, Brilliant-to-Blunder grades, matches", d["miner"], d["royal"], "final"
     if (lab / "cross.json").exists():
         d = json.loads((lab / "cross.json").read_text())
         return "Final round (top 4%, games vs each other)", d["miner"], d["royal"], "r2"
@@ -67,6 +70,8 @@ def load(lab: Path) -> tuple[str, list[dict], list[dict], str]:
 
 
 def fmt(c: dict, key: str) -> str:
+    if key == "final":
+        return f"{c['final_score']:.0f}"
     if key == "r2":
         return f"{c['r2'] * 100:.0f}%"
     if key == "cp":
@@ -90,10 +95,14 @@ def board(title: str, kind: str, rows: list[dict], key: str, colors: tuple[str, 
 </div>"""
     trs = ""
     for i, c in enumerate(rows):
+        extra = ""
+        if "grades" in c:
+            extra = (f' &middot; eval {c["final_cp"] / 100:+.2f} &middot; won {c.get("r2", 0) * 100:.0f}% &middot; '
+                     + html.escape(" ".join(c["grades"])))
         trs += (f'<tr><td class="rk">#{i + 1}</td><td class="mini">{character(kind, colors[0], colors[1], 26)}</td>'
                 f'<td class="mv">{html.escape(san(c["line"]))}<div class="base">'
                 f'leaves theory at ply {c.get("left_book_ply", "?")} &middot; from {html.escape(str(c.get("based_on") or "start"))}'
-                f'</div></td><td class="sc">{fmt(c, key)}</td></tr>')
+                f'{extra}</div></td><td class="sc">{fmt(c, key)}</td></tr>')
     return f"""<section><h2>{title}</h2><div class="podium">{pod}</div>
 <table><tr class="hd"><th>RANK</th><th></th><th>LINE</th><th>SCORE</th></tr>{trs}</table></section>"""
 
