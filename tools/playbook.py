@@ -84,7 +84,7 @@ def main() -> None:
     sim_line = a.sim_line.split()
     eng = chess.engine.SimpleEngine.popen_uci(SF)
     eng.configure({"Threads": 4, "Hash": 256})
-    flags = {f["seed"]: f for f in json.loads(a.flags.read_text())}
+    flags = {f["seed"]: f for f in json.loads(a.flags.read_text()) if f["line"] == a.sim_name}
     games = [json.loads(x) for x in (a.sim / "games.jsonl").read_text().splitlines() if x.strip()]
     games = [g for g in games if g["line"] == a.sim_name and g["seed"] in flags]
     won = [g for g in games if (g["result"] == 1.0) == hero and g["result"] != 0.5]
