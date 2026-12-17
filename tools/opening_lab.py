@@ -109,8 +109,10 @@ def gen_one(args: tuple[bool, int]) -> dict | None:
     color, seed = args
     rng = random.Random(seed)
     b = chess.Board()
+    ucis: list[str] = os.environ.get("LAB_START", "").split()  # forced first moves, e.g. "e2e4"
+    for u in ucis:
+        b.push_uci(u)
     own: list[str] = []
-    ucis: list[str] = []
     while len(own) < OWN_MOVES:
         if b.turn == color:
             m = pick_sound(b, rng)
