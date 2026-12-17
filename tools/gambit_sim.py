@@ -78,6 +78,11 @@ def game(args: tuple[str, int, int, int]) -> dict:
     return {"line": name, "seed": seed, "moves": moves, "result": res, "sacs": sacs, "len": len(moves)}
 
 
+def _set_lines(lines: dict) -> None:
+    LINES.clear()
+    LINES.update(lines)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, required=True)
@@ -86,13 +91,17 @@ def main() -> None:
     ap.add_argument("--spread", type=int, default=40)
     ap.add_argument("--minutes", type=float, default=25)
     ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--lines", type=Path, help="JSON {name: 'uci uci ...'} to use instead of the Miner lines")
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
+    if a.lines:
+        LINES.clear()
+        LINES.update(json.loads(a.lines.read_text()))
     stop = time.time() + a.minutes * 60
-    jobs = [(n, i, a.nodes, a.spread) for i in range(a.games // 2) for n in LINES]
+    jobs = [(n, i, a.nodes, a.spread) for i in range(a.games // len(LINES)) for n in LINES]
     tree: dict = defaultdict(lambda: [0, 0.0])
     done = 0
-    with Pool(a.workers) as p, open(a.out / "games.jsonl", "w") as f:
+    with Pool(a.workers, initializer=_set_lines, initargs=(dict(LINES),)) as p, open(a.out / "games.jsonl", "w") as f:
         for g in p.imap_unordered(game, jobs, chunksize=4):
             f.write(json.dumps(g) + "\n")
             done += 1
